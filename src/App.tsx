@@ -8,19 +8,24 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
+import { ImageEditorModal } from "./ImageEditorModal";
+import { MathText } from "./MathText";
 import { gradeSubmission, type GradingResult } from "./gemini";
+import { exportReportPdf } from "./pdf";
 import {
   ERROR_TYPE_LABELS,
   STATUS_LABELS,
   TEACHER_NAME,
   classify,
   downloadTextFile,
-  exerciseSheetHtml,
+  exercisePrintSections,
   fmtDate,
   fmtDateOnly,
   fmtScore,
+  formatReportFilenameBase,
   reportHtml,
-  slugifyName,
+  reportPrintSections,
+  stripExercisePrefix,
   type GradingMeta,
 } from "./report";
 
@@ -78,6 +83,9 @@ interface PendingImage {
   id: string;
   dataBase64: string;
   mimeType: string;
+  originalDataBase64?: string;
+  originalMimeType?: string;
+  edited?: boolean;
 }
 
 interface HistoryEntry {
@@ -113,6 +121,14 @@ function saveHistory(entries: HistoryEntry[]): void {
 
 function newId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function isInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -187,11 +203,13 @@ async function rotateImage(
     ...img,
     dataBase64: dataUrl.slice(dataUrl.indexOf(",") + 1),
     mimeType: mime,
+    originalDataBase64: img.originalDataBase64 ?? img.dataBase64,
+    originalMimeType: img.originalMimeType ?? img.mimeType,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Khối chọn ảnh dùng chung (đề bài / bài làm): xem trước, xoay, xoá.
+// Khối chọn ảnh dùng chung (đề bài / bài làm): xem trước, sửa ảnh, xoay, xoá.
 // ---------------------------------------------------------------------------
 
 function ImagePicker(props: {
@@ -200,6 +218,7 @@ function ImagePicker(props: {
   images: PendingImage[];
   max: number;
   onAdd: (files: FileList | null) => void;
+  onEdit: (img: PendingImage) => void;
   onRotate: (id: string, dir: 1 | -1) => void;
   onRemove: (id: string) => void;
 }) {
@@ -237,11 +256,29 @@ function ImagePicker(props: {
           {images.map((img, i) => (
             <div className="img-cell" key={img.id}>
               <span className="idx">{i + 1}</span>
-              <img
-                src={`data:${img.mimeType};base64,${img.dataBase64}`}
-                alt={`Ảnh ${i + 1}`}
-              />
+              {img.edited && <span className="edited-badge">Đã chỉnh</span>}
+              <button
+                type="button"
+                className="img-thumb-btn"
+                title="Bấm để cắt / làm rõ chữ trước khi chấm"
+                aria-label={`Chỉnh sửa ảnh ${i + 1}`}
+                onClick={() => props.onEdit(img)}
+              >
+                <img
+                  src={`data:${img.mimeType};base64,${img.dataBase64}`}
+                  alt={`Ảnh ${i + 1}`}
+                />
+              </button>
               <div className="img-actions">
+                <button
+                  type="button"
+                  className="img-edit-btn"
+                  title="Cắt vùng chính / làm rõ chữ / che phần thừa"
+                  aria-label={`Sửa ảnh ${i + 1}`}
+                  onClick={() => props.onEdit(img)}
+                >
+                  ✏️ Sửa
+                </button>
                 <button
                   type="button"
                   title="Xoay trái"
@@ -281,6 +318,12 @@ function ImagePicker(props: {
 // (Không có bất kỳ phần nào gửi phụ huynh.)
 // ---------------------------------------------------------------------------
 
+function scoreToneClass(score: number, maxScore: number): string {
+  if (maxScore > 0 && score >= maxScore) return "pts-good";
+  if (score > 0) return "pts-partial";
+  return "pts-bad";
+}
+
 function ScoreCircle({ total, max }: { total: number; max: number }) {
   const pct = max > 0 ? Math.min(1, Math.max(0, total / max)) : 0;
   const R = 44;
@@ -288,13 +331,19 @@ function ScoreCircle({ total, max }: { total: number; max: number }) {
   return (
     <div className="score-circle" aria-label={`Điểm ${fmtScore(total)} trên ${fmtScore(max)}`}>
       <svg viewBox="0 0 104 104">
+        <defs>
+          <linearGradient id="scoreRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#9d174d" />
+            <stop offset="100%" stopColor="#ec4899" />
+          </linearGradient>
+        </defs>
         <circle cx="52" cy="52" r={R} fill="none" stroke="#f3d7e3" strokeWidth="9" />
         <circle
           cx="52"
           cy="52"
           r={R}
           fill="none"
-          stroke="#be185d"
+          stroke="url(#scoreRingGrad)"
           strokeWidth="9"
           strokeLinecap="round"
           strokeDasharray={C}
@@ -315,82 +364,97 @@ function ReportView({ entry }: { entry: HistoryEntry }) {
   const useRubric = r.rubricAssessment.length > 0;
   return (
     <article className="card report">
-      <div className="report-head">
-        <span>
-          {entry.subject} · {entry.level}
-        </span>
-        <span>
-          Giáo viên: <b>{TEACHER_NAME}</b>
-        </span>
+      <div className="report-banner">
+        <div className="report-head">
+          <span>
+            {entry.subject} · {entry.level}
+          </span>
+          <span className="teacher-pill">
+            Giáo viên: <b>{TEACHER_NAME}</b>
+          </span>
+        </div>
+        <h2 className="report-title">BÁO CÁO KẾT QUẢ BÀI LÀM</h2>
+        <p className="report-student">
+          Học sinh: <b>{entry.studentName || "—"}</b> · Ngày chấm:{" "}
+          {fmtDateOnly(entry.createdAt)}
+        </p>
       </div>
-      <h2 className="report-title">BÁO CÁO KẾT QUẢ BÀI LÀM</h2>
-      <p className="report-student">
-        Học sinh: <b>{entry.studentName || "—"}</b> · Ngày chấm:{" "}
-        {fmtDateOnly(entry.createdAt)}
-        {entry.gradingSeconds != null
-          ? ` · Chấm trong ${entry.gradingSeconds.toLocaleString("vi-VN")} giây`
-          : ""}
-      </p>
+
       <div className="report-body">
         <div className="score-row">
           <ScoreCircle total={r.totalScore} max={r.maxScore} />
           <div style={{ flex: 1, minWidth: 220 }}>
             <span className="rank-chip">XẾP LOẠI: {rank}</span>
-            <p className="summary-text">{r.summary}</p>
+            <p className="summary-text">
+              <MathText text={r.summary} />
+            </p>
           </div>
         </div>
 
-        <h3 className="sec">Bảng điểm chi tiết</h3>
-        <table className="detail">
-          <thead>
-            <tr>
-              <th>{useRubric ? "Tiêu chí" : "Ý / bước làm"}</th>
-              <th>Nhận xét</th>
-              <th>Điểm</th>
-            </tr>
-          </thead>
-          <tbody>
-            {useRubric
-              ? r.rubricAssessment.map((c, i) => (
-                  <tr key={i}>
-                    <td>{c.criterion}</td>
-                    <td>{c.comment}</td>
-                    <td className="pts">
-                      {fmtScore(c.score)} / {fmtScore(c.maxScore)}
-                    </td>
-                  </tr>
-                ))
-              : r.steps.map((s, i) => (
-                  <tr key={i}>
-                    <td>
-                      {s.content}
-                      <br />
-                      <span className={`status-chip status-${s.status}`}>
-                        {STATUS_LABELS[s.status] ?? s.status}
-                      </span>
-                    </td>
-                    <td>{s.comment}</td>
-                    <td className="pts">
-                      {fmtScore(s.score)} / {fmtScore(s.maxScore)}
-                    </td>
-                  </tr>
-                ))}
-          </tbody>
-        </table>
+        <h3 className="sec">📋 Bảng điểm chi tiết</h3>
+        <div className="table-wrap">
+          <table className="detail">
+            <thead>
+              <tr>
+                <th className="idx-col">#</th>
+                <th>{useRubric ? "Tiêu chí" : "Ý / bước làm"}</th>
+                <th>Nhận xét</th>
+                <th className="pts">Điểm</th>
+              </tr>
+            </thead>
+            <tbody>
+              {useRubric
+                ? r.rubricAssessment.map((c, i) => (
+                    <tr key={i}>
+                      <td className="idx-col">{i + 1}</td>
+                      <td>
+                        <MathText text={c.criterion} />
+                      </td>
+                      <td>
+                        <MathText text={c.comment} />
+                      </td>
+                      <td className={`pts ${scoreToneClass(c.score, c.maxScore)}`}>
+                        {fmtScore(c.score)} / {fmtScore(c.maxScore)}
+                      </td>
+                    </tr>
+                  ))
+                : r.steps.map((s, i) => (
+                    <tr key={i}>
+                      <td className="idx-col">{i + 1}</td>
+                      <td>
+                        <MathText text={s.content} />
+                        <br />
+                        <span className={`status-chip status-${s.status}`}>
+                          {STATUS_LABELS[s.status] ?? s.status}
+                        </span>
+                      </td>
+                      <td>
+                        <MathText text={s.comment} />
+                      </td>
+                      <td className={`pts ${scoreToneClass(s.score, s.maxScore)}`}>
+                        {fmtScore(s.score)} / {fmtScore(s.maxScore)}
+                      </td>
+                    </tr>
+                  ))}
+            </tbody>
+          </table>
+        </div>
 
         {r.strengths.length > 0 && (
-          <>
+          <div className="callout callout-good">
             <h3 className="sec">⭐ Điểm sáng</h3>
             <ul className="plain-list">
               {r.strengths.map((s, i) => (
-                <li key={i}>{s}</li>
+                <li key={i}>
+                  <MathText text={s} />
+                </li>
               ))}
             </ul>
-          </>
+          </div>
         )}
 
         {r.errors.length > 0 && (
-          <>
+          <div className="callout callout-warn">
             <h3 className="sec">🔧 Cần luyện thêm</h3>
             <ul className="plain-list">
               {r.errors.map((e, i) => (
@@ -398,32 +462,44 @@ function ReportView({ entry }: { entry: HistoryEntry }) {
                   <span className="err-type">
                     {ERROR_TYPE_LABELS[e.type] ?? "Lỗi"}:
                   </span>{" "}
-                  {e.description}
-                  <br />→ Cách sửa: {e.fix}
+                  <MathText text={e.description} />
+                  <br />
+                  <span className="err-fix">
+                    → Cách sửa: <MathText text={e.fix} />
+                  </span>
                 </li>
               ))}
             </ul>
-          </>
+          </div>
         )}
 
         {r.goals.length > 0 && (
-          <>
+          <div className="callout callout-goal">
             <h3 className="sec">🎯 Mục tiêu tuần tới</h3>
             <ul className="plain-list">
               {r.goals.map((g, i) => (
-                <li key={i}>{g}</li>
+                <li key={i}>
+                  <MathText text={g} />
+                </li>
               ))}
             </ul>
-          </>
+          </div>
         )}
 
-        <h3 className="sec">💬 Nhận xét cho học sinh</h3>
-        <p className="feedback-text">{r.feedback}</p>
+        <div className="callout-feedback">
+          <h3 className="sec">💬 Nhận xét cho học sinh</h3>
+          <p className="feedback-text">
+            <MathText text={r.feedback} />
+          </p>
+          <p className="feedback-sign">— Cô {TEACHER_NAME}</p>
+        </div>
 
         {r.transcription.trim() && (
           <details className="transcript screen-only">
             <summary>Xem nội dung bài làm đã chép lại</summary>
-            <pre>{r.transcription}</pre>
+            <pre>
+              <MathText text={r.transcription} />
+            </pre>
           </details>
         )}
       </div>
@@ -445,48 +521,53 @@ function ExerciseView({
   const r = entry.result;
   return (
     <article className="card exercise-view">
-      <div className="report-head">
-        <span>
-          {entry.subject} · {entry.level}
-        </span>
-        <span>
-          Giáo viên: <b>{TEACHER_NAME}</b>
-        </span>
+      <div className="report-banner">
+        <div className="report-head">
+          <span>
+            {entry.subject} · {entry.level}
+          </span>
+          <span className="teacher-pill">
+            Giáo viên: <b>{TEACHER_NAME}</b>
+          </span>
+        </div>
+        <h2 className="report-title">PHIẾU BÀI TẬP LUYỆN THÊM</h2>
+        <p className="report-student">
+          Học sinh: <b>{entry.studentName || ".............................."}</b>{" "}
+          · Ngày: {fmtDateOnly(entry.createdAt)}
+        </p>
       </div>
-      <h1>PHIẾU BÀI TẬP LUYỆN THÊM</h1>
-      <p className="report-student">
-        Học sinh: <b>{entry.studentName || ".............................."}</b>{" "}
-        · Ngày: {fmtDateOnly(entry.createdAt)}
-      </p>
-      <p style={{ fontSize: 14.5, margin: "0 0 4px" }}>
-        Con làm các bài dưới đây để khắc phục đúng những lỗi trong bài vừa
-        chấm, trình bày cẩn thận vào phần dòng chấm nhé.
-      </p>
-      {r.exercises.map((ex, i) => (
-        <div className="ex-item" key={i}>
-          <p style={{ margin: 0 }}>
-            <b>Bài {i + 1}.</b> {ex.question}
-          </p>
-          <div className="write-lines">
-            <div />
-            <div />
-            <div />
-            <div />
-          </div>
-        </div>
-      ))}
-      {includeAnswers && r.exercises.length > 0 && (
-        <div className="answers-box">
-          <h3 className="sec" style={{ marginTop: 0 }}>
-            Đáp án / gợi ý (phần của giáo viên)
-          </h3>
-          {r.exercises.map((ex, i) => (
-            <p key={i} style={{ margin: "4px 0" }}>
-              <b>Bài {i + 1}:</b> {ex.answer}
+      <div className="exercise-body">
+        <p className="exercise-note">
+          Con làm các bài dưới đây để khắc phục đúng những lỗi trong bài vừa
+          chấm, trình bày cẩn thận vào phần dòng chấm nhé.
+        </p>
+        {r.exercises.map((ex, i) => (
+          <div className="ex-item" key={i}>
+            <p style={{ margin: 0 }}>
+              <span className="ex-num">Bài {i + 1}</span>
+              <MathText text={stripExercisePrefix(ex.question)} />
             </p>
-          ))}
-        </div>
-      )}
+            <div className="write-lines">
+              <div />
+              <div />
+              <div />
+              <div />
+            </div>
+          </div>
+        ))}
+        {includeAnswers && r.exercises.length > 0 && (
+          <div className="answers-box">
+            <h3 className="sec" style={{ marginTop: 0 }}>
+              Đáp án / gợi ý (phần của giáo viên)
+            </h3>
+            {r.exercises.map((ex, i) => (
+              <p key={i} style={{ margin: "4px 0" }}>
+                <b>Bài {i + 1}:</b> <MathText text={stripExercisePrefix(ex.answer)} />
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
     </article>
   );
 }
@@ -520,6 +601,14 @@ export function App() {
   const [printTarget, setPrintTarget] = useState<"report" | "exercise" | null>(
     null,
   );
+  const [exportingPdf, setExportingPdf] = useState<"report" | "exercise" | null>(
+    null,
+  );
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [editingImage, setEditingImage] = useState<{
+    listKey: "question" | "answer";
+    image: PendingImage;
+  } | null>(null);
 
   // Lệnh mẫu tự cập nhật theo môn / lớp chừng nào cô chưa sửa tay.
   useEffect(() => {
@@ -538,7 +627,10 @@ export function App() {
 
   // Sau khi in xong thì gỡ trạng thái vùng in.
   useEffect(() => {
-    const clear = () => setPrintTarget(null);
+    const clear = () => {
+      delete document.body.dataset.print;
+      setPrintTarget(null);
+    };
     window.addEventListener("afterprint", clear);
     return () => window.removeEventListener("afterprint", clear);
   }, []);
@@ -652,10 +744,55 @@ export function App() {
     if (current?.id === id) setCurrent(null);
   }
 
+  async function downloadPdf(target: "report" | "exercise") {
+    if (!current || !currentMeta || exportingPdf) return;
+    setExportError(null);
+    setExportingPdf(target);
+    try {
+      const baseName = formatReportFilenameBase(currentMeta);
+      if (target === "report") {
+        const { css, sections } = reportPrintSections(
+          currentMeta,
+          current.result,
+          includeAnswers,
+        );
+        await exportReportPdf({
+          filename: `${baseName}.pdf`,
+          css,
+          sections,
+        });
+      } else {
+        const { css, sections } = exercisePrintSections(
+          currentMeta,
+          current.result,
+          includeAnswers,
+        );
+        await exportReportPdf({
+          filename: `Phiếu bài tập - ${baseName}.pdf`,
+          css,
+          sections,
+        });
+      }
+    } catch (e) {
+      setExportError(
+        e instanceof Error
+          ? `Chưa tạo được file PDF: ${e.message}`
+          : "Chưa tạo được file PDF, cô thử lại hoặc dùng nút Tải HTML nhé.",
+      );
+    } finally {
+      setExportingPdf(null);
+    }
+  }
+
   function printWith(target: "report" | "exercise") {
+    setExportError(null);
+    if (isInIframe()) {
+      void downloadPdf(target);
+      return;
+    }
+    document.body.dataset.print = target;
     setPrintTarget(target);
-    // Đợi React gắn class "active" cho vùng in rồi mới mở hộp thoại in.
-    setTimeout(() => window.print(), 80);
+    window.print();
   }
 
   const currentMeta: GradingMeta | null = current
@@ -740,7 +877,7 @@ export function App() {
               </div>
               <ImagePicker
                 title="Ảnh đề bài"
-                hint="chụp tờ đề nếu đề dài / có hình"
+                hint="bấm ✏️ Sửa để cắt vùng đề / làm rõ chữ"
                 images={questionImages}
                 max={MAX_QUESTION_IMAGES}
                 onAdd={(f) =>
@@ -751,6 +888,9 @@ export function App() {
                     MAX_QUESTION_IMAGES,
                     "đề bài",
                   )
+                }
+                onEdit={(img) =>
+                  setEditingImage({ listKey: "question", image: img })
                 }
                 onRotate={(id, dir) =>
                   void rotateIn(questionImages, setQuestionImages, id, dir)
@@ -781,11 +921,14 @@ export function App() {
               <h2>2 · Ảnh bài làm của học sinh</h2>
               <ImagePicker
                 title="Ảnh bài làm"
-                hint="ảnh rõ nét, đủ sáng thì chấm càng chính xác"
+                hint="bấm ✏️ Sửa để cắt vùng bài / làm rõ chữ"
                 images={images}
                 max={MAX_ANSWER_IMAGES}
                 onAdd={(f) =>
                   void addImages(f, images, setImages, MAX_ANSWER_IMAGES, "bài làm")
+                }
+                onEdit={(img) =>
+                  setEditingImage({ listKey: "answer", image: img })
                 }
                 onRotate={(id, dir) => void rotateIn(images, setImages, id, dir)}
                 onRemove={(id) => setImages(images.filter((i) => i.id !== id))}
@@ -883,36 +1026,50 @@ export function App() {
                     <button
                       type="button"
                       className="btn"
+                      disabled={exportingPdf !== null}
                       onClick={() => printWith("report")}
                     >
-                      🖨️ In báo cáo
+                      {exportingPdf === "report"
+                        ? "⏳ Đang tạo PDF (Báo cáo + Phiếu bài tập)…"
+                        : "🖨️ In / Lưu PDF (Báo cáo + Phiếu bài tập)"}
                     </button>
                     <button
                       type="button"
                       className="btn"
-                      onClick={() =>
-                        downloadTextFile(
-                          `bao-cao-${slugifyName(current.studentName)}.html`,
-                          reportHtml(currentMeta, current.result),
-                        )
-                      }
+                      disabled={exportingPdf !== null}
+                      onClick={() => void downloadPdf("report")}
                     >
-                      ⬇️ Tải file HTML báo cáo
+                      {exportingPdf === "report"
+                        ? "⏳ Đang tạo PDF…"
+                        : "⬇️ Tải file PDF (Báo cáo + Phiếu bài tập)"}
                     </button>
                     <button
                       type="button"
                       className="btn"
+                      disabled={exportingPdf !== null}
                       onClick={() => printWith("exercise")}
                     >
-                      🖨️ In phiếu bài tập riêng
+                      {exportingPdf === "exercise"
+                        ? "⏳ Đang tạo PDF phiếu bài tập…"
+                        : "🖨️ In riêng phiếu bài tập"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={exportingPdf !== null}
+                      onClick={() => void downloadPdf("exercise")}
+                    >
+                      {exportingPdf === "exercise"
+                        ? "⏳ Đang tạo PDF…"
+                        : "⬇️ Tải PDF riêng phiếu bài tập"}
                     </button>
                     <button
                       type="button"
                       className="btn"
                       onClick={() =>
                         downloadTextFile(
-                          `phieu-bai-tap-${slugifyName(current.studentName)}.html`,
-                          exerciseSheetHtml(
+                          `${formatReportFilenameBase(currentMeta)}.html`,
+                          reportHtml(
                             currentMeta,
                             current.result,
                             includeAnswers,
@@ -920,12 +1077,14 @@ export function App() {
                         )
                       }
                     >
-                      ⬇️ Tải file HTML phiếu bài tập
+                      ⬇️ Tải HTML (Báo cáo + Phiếu bài tập)
                     </button>
                   </div>
+                  {exportError && <div className="error-box">{exportError}</div>}
                   <p style={{ fontSize: 12.5, color: "var(--dim)", margin: "10px 0 0", lineHeight: 1.5 }}>
-                    Mẹo: trong hộp thoại in, chọn “Lưu dưới dạng PDF” (Save as
-                    PDF) để lưu báo cáo / phiếu thành file PDF chuẩn A4.
+                    Mẹo: bấm trực tiếp nút “In / Lưu PDF” hoặc “Tải file PDF” để
+                    xuất file PDF chuẩn A4 (báo cáo và phiếu bài tập tách trang
+                    riêng trong cùng một file, chỉ đánh số trang ở chân trang).
                   </p>
                 </section>
               </>
@@ -991,16 +1150,47 @@ export function App() {
         </div>
       </div>
 
-      {/* Vùng in riêng: chỉ vùng đang "active" mới hiện khi in (CSS A4). */}
+      {/* Vùng in riêng: chỉ vùng đang được chọn mới hiện khi in (CSS A4). */}
       {current && (
         <>
-          <div className={`print-sheet${printTarget === "report" ? " active" : ""}`}>
+          <div
+            className={`print-sheet print-sheet-report${printTarget === "report" ? " active" : ""}`}
+          >
             <ReportView entry={current} />
+            {current.result.exercises.length > 0 && (
+              <div className="print-page-break">
+                <ExerciseView entry={current} includeAnswers={includeAnswers} />
+              </div>
+            )}
           </div>
-          <div className={`print-sheet${printTarget === "exercise" ? " active" : ""}`}>
+          <div
+            className={`print-sheet print-sheet-exercise${printTarget === "exercise" ? " active" : ""}`}
+          >
             <ExerciseView entry={current} includeAnswers={includeAnswers} />
           </div>
         </>
+      )}
+
+      {editingImage && (
+        <ImageEditorModal
+          image={editingImage.image}
+          title={
+            editingImage.listKey === "question" ? "Ảnh đề bài" : "Ảnh bài làm"
+          }
+          onCancel={() => setEditingImage(null)}
+          onApply={(updated) => {
+            if (editingImage.listKey === "question") {
+              setQuestionImages((prev) =>
+                prev.map((img) => (img.id === updated.id ? updated : img)),
+              );
+            } else {
+              setImages((prev) =>
+                prev.map((img) => (img.id === updated.id ? updated : img)),
+              );
+            }
+            setEditingImage(null);
+          }}
+        />
       )}
     </>
   );
