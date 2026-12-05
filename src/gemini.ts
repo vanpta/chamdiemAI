@@ -382,20 +382,31 @@ export async function gradeSubmission(
 
   // Các phần gửi đi: dòng giới thiệu xen kẽ ảnh để Gemini phân biệt rõ
   // ảnh ĐỀ BÀI với ảnh BÀI LÀM của học sinh.
-  const parts: ({ text: string } | { inlineData: InlineImage })[] = [
-    { text: buildPrompt(input) },
-  ];
+  // QUAN TRỌNG — định dạng Blob của @google/genai: inlineData phải là
+  // { data: string, mimeType: string }. Trường dữ liệu tên là "data",
+  // KHÔNG phải "dataBase64". InlineImage nội bộ của app dùng "dataBase64"
+  // nên phải ánh xạ sang "data" ở đây; gửi thẳng img sẽ khiến part ảnh
+  // chỉ còn mimeType mà không có dữ liệu → Gemini trả 400
+  // "Unable to process input image" (INVALID_ARGUMENT) ở mọi lượt chấm.
+  const parts: (
+    | { text: string }
+    | { inlineData: { data: string; mimeType: string } }
+  )[] = [{ text: buildPrompt(input) }];
   input.questionImages.forEach((img, i) => {
     parts.push({
       text: `ẢNH ĐỀ BÀI ${i + 1} (tờ đề giáo viên chụp/tải lên — đây là ĐỀ, KHÔNG phải bài làm của học sinh):`,
     });
-    parts.push({ inlineData: img });
+    parts.push({
+      inlineData: { data: img.dataBase64, mimeType: img.mimeType },
+    });
   });
   input.images.forEach((img, i) => {
     parts.push({
       text: `Trang ${i + 1} của BÀI LÀM của học sinh (phần cần chấm):`,
     });
-    parts.push({ inlineData: img });
+    parts.push({
+      inlineData: { data: img.dataBase64, mimeType: img.mimeType },
+    });
   });
 
   const callModel = async (model: string): Promise<string | undefined> => {
