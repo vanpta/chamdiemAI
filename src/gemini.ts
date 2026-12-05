@@ -316,6 +316,55 @@ function normalizeResult(raw: GradingResult): GradingResult {
 /** Mô hình Gemini đọc ảnh tốt và nhanh; đổi tại đây nếu muốn dùng bản Pro. */
 export const GEMINI_MODEL = "gemini-2.5-flash";
 
+/** Model dự phòng khi model chính quá tải hoặc không tìm thấy. */
+export const GEMINI_FALLBACK_MODEL = "gemini-2.0-flash";
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Rút gọn lỗi gốc để hiển thị cho người dùng (tối đa ~300 ký tự). */
+function shortDetail(e: unknown): string {
+  const msg = errorMessage(e).replace(/\s+/g, " ").trim();
+  return msg.length > 300 ? msg.slice(0, 297) + "..." : msg;
+}
+
+function isAuthError(msg: string): boolean {
+  return /api[_ ]?key|401|403|PERMISSION/i.test(msg);
+}
+
+function isQuotaError(msg: string): boolean {
+  return /429|RESOURCE_EXHAUSTED|quota/i.test(msg);
+}
+
+function isRetryableError(msg: string): boolean {
+  return /503|UNAVAILABLE|overloaded|404|NOT_FOUND|Failed to fetch|NetworkError|network/i.test(
+    msg,
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function authError(e: unknown): Error {
+  return new Error(
+    `Khóa API Gemini chưa đúng hoặc chưa được cấp quyền. Kiểm tra lại khóa trong AI Studio / file .env rồi chấm lại nhé. Chi tiết lỗi từ Gemini: ${shortDetail(e)}`,
+  );
+}
+
+function quotaError(e: unknown): Error {
+  return new Error(
+    `Đã hết hạn mức miễn phí của khóa API Gemini trong lúc này. Đợi một lát rồi chấm lại, hoặc xem phần hạn mức trong HUONG-DAN.md. Chi tiết lỗi từ Gemini: ${shortDetail(e)}`,
+  );
+}
+
+function genericError(e: unknown): Error {
+  return new Error(
+    `Chưa chấm được bài này. Chi tiết lỗi từ Gemini: ${shortDetail(e)}`,
+  );
+}
+
 export async function gradeSubmission(
   input: GradeInput,
 ): Promise<GradingResult> {
@@ -349,10 +398,9 @@ export async function gradeSubmission(
     parts.push({ inlineData: img });
   });
 
-  let text: string | undefined;
-  try {
+  const callModel = async (model: string): Promise<string | undefined> => {
     const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+      model,
       contents: [{ role: "user", parts }],
       config: {
         temperature: 0.2,
@@ -360,22 +408,36 @@ export async function gradeSubmission(
         responseSchema,
       },
     });
-    text = response.text;
+    return response.text;
+  };
+
+  let text: string | undefined;
+  try {
+    text = await callModel(GEMINI_MODEL);
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (/api[_ ]?key|401|403|PERMISSION/i.test(msg)) {
-      throw new Error(
-        "Khóa API Gemini chưa đúng hoặc chưa được cấp quyền. Kiểm tra lại khóa trong AI Studio / file .env rồi chấm lại nhé.",
-      );
+    const msg = errorMessage(e);
+    // Lỗi khóa sai / hết hạn mức: thử lại vô ích, báo ngay kèm chi tiết gốc.
+    if (isAuthError(msg)) throw authError(e);
+    if (isQuotaError(msg)) throw quotaError(e);
+    if (!isRetryableError(msg)) throw genericError(e);
+    // Lỗi quá tải / không thấy model / mạng: thử lại 1 lần sau ~2 giây.
+    await sleep(2000);
+    try {
+      text = await callModel(GEMINI_MODEL);
+    } catch (e2) {
+      const msg2 = errorMessage(e2);
+      if (isAuthError(msg2)) throw authError(e2);
+      if (isQuotaError(msg2)) throw quotaError(e2);
+      // Vẫn lỗi: thử 1 lần với model dự phòng trước khi báo lỗi.
+      try {
+        text = await callModel(GEMINI_FALLBACK_MODEL);
+      } catch (e3) {
+        const msg3 = errorMessage(e3);
+        if (isAuthError(msg3)) throw authError(e3);
+        if (isQuotaError(msg3)) throw quotaError(e3);
+        throw genericError(e3);
+      }
     }
-    if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
-      throw new Error(
-        "Đã hết hạn mức miễn phí của khóa API Gemini trong lúc này. Đợi một lát rồi chấm lại, hoặc xem phần hạn mức trong HUONG-DAN.md.",
-      );
-    }
-    throw new Error(
-      "Chưa chấm được bài này (Gemini đang bận hoặc ảnh quá mờ). Kiểm tra lại ảnh rồi bấm chấm lại nhé.",
-    );
   }
 
   if (!text) {
