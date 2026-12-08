@@ -158,7 +158,7 @@ async function processFile(
 ): Promise<{ dataBase64: string; mimeType: string } | { error: string }> {
   try {
     const bmp = await createImageBitmap(file);
-    const maxEdge = 1600;
+    const maxEdge = 1280;
     const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(bmp.width * scale));
@@ -167,7 +167,7 @@ async function processFile(
     if (!cx) throw new Error("canvas unavailable");
     cx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     bmp.close();
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
     return {
       dataBase64: dataUrl.slice(dataUrl.indexOf(",") + 1),
       mimeType: "image/jpeg",

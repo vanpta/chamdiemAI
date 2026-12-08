@@ -2,11 +2,7 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  gradeOnServer,
-  readErrorMessage,
-  type GradeInput,
-} from "./api/grade.ts";
+import { handleGradeHttp } from "./api/grade.ts";
 
 try {
   process.loadEnvFile();
@@ -25,15 +21,7 @@ async function startServer() {
   });
 
   app.post(["/api/grade", "/api/grade/"], async (req, res) => {
-    try {
-      const input = req.body as GradeInput;
-      const result = await gradeOnServer(input);
-      res.json(result);
-    } catch (e) {
-      const msg = readErrorMessage(e);
-      const status = msg.includes("Chưa có ảnh") ? 400 : 500;
-      res.status(status).json({ error: msg });
-    }
+    await handleGradeHttp(req, res);
   });
 
   app.use("/api", (_req, res) => {

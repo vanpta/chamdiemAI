@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 export interface InlineImage {
   dataBase64: string;
@@ -64,6 +64,8 @@ export interface GradingResult {
 
 const GEMINI_MODEL = "gemini-4-hydrogen";
 const GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite";
+const PRIMARY_TIMEOUT_MS = 22_000;
+const FALLBACK_TIMEOUT_MS = 22_000;
 
 const responseSchema = {
   type: Type.OBJECT,
@@ -71,7 +73,7 @@ const responseSchema = {
     transcription: {
       type: Type.STRING,
       description:
-        "Toàn văn bài làm của học sinh chép lại trung thực theo thứ tự các trang. Chỗ không đọc rõ ghi đúng cụm [không đọc rõ], không tự đoán.",
+        "Tóm lược ngắn gọn nội dung bài làm của học sinh theo từng ý/bài (chép nguyên văn những câu hoặc phép tính quan trọng; chỗ không đọc rõ ghi [không đọc rõ]).",
     },
     summary: {
       type: Type.STRING,
@@ -230,7 +232,7 @@ function buildPrompt(input: GradeInput): string {
       : "- Không có đề bài dạng chữ kèm theo.",
     input.questionImages.length > 0
       ? `- Có ${input.questionImages.length} ẢNH ĐỀ BÀI đính kèm ở đầu (được giới thiệu bằng dòng chữ "ẢNH ĐỀ BÀI ..."): đọc kỹ đề trong các ảnh này và dùng làm căn cứ chính để chấm, kết hợp với đề bài dạng chữ nếu có. TUYỆT ĐỐI không nhầm ảnh đề bài với bài làm: chỉ chấm các ảnh được giới thiệu là "BÀI LÀM của học sinh".`
-      : "- Không có ảnh đề bài: nếu bài làm có chép đề, hãy dựa vào đó; nếu không, ghi chú rõ trong phần chép lại rằng chấm theo nội dung bài làm vì chưa có đề.",
+      : "- Không có ảnh đề bài: nếu bài làm có chép đề, hãy dựa vào đó; nếu không, ghi chú rõ trong phần tóm lược bài làm rằng chấm theo nội dung bài làm vì chưa có đề.",
     "",
     ...(input.rubric?.trim()
       ? [
@@ -242,13 +244,13 @@ function buildPrompt(input: GradeInput): string {
           "Không có biểu điểm: chấm theo thang điểm 10 và cách phân bổ điểm hợp lí với đề bài và cấp học; rubricAssessment để mảng rỗng.",
         ]),
     "",
-    "YÊU CẦU VIẾT NGẮN GỌN NHƯNG ĐỦ Ý (bắt buộc, ưu tiên cao nhất về văn phong): mọi nhận xét viết ngắn, đi thẳng vào ý chính, KHÔNG lặp lại cùng một ý ở nhiều mục khác nhau, nhưng tuyệt đối không cắt mất ý chính — vẫn phải đủ: điểm mạnh cụ thể, lỗi chính kèm dẫn chứng, hướng khắc phục. Cụ thể: summary đúng 2 câu. comment trong steps và rubricAssessment: mỗi ý đúng 1 câu, có dẫn chứng trích từ bài làm. errors: tối đa 3 lỗi chính; description 1 câu kèm dẫn chứng trích nguyên văn (trong dấu ngoặc kép) và số lần lặp nếu lặp nhiều lần; fix 1 câu ngắn rõ cách sửa. strengths: 2–3 ý, mỗi ý 1 dòng ngắn, cụ thể, không khen chung chung. goals: 2–3 mục tiêu ngắn, mỗi mục 1 dòng, bám đúng lỗi vừa chấm. feedback gửi học sinh: 3–4 câu ngắn — làm tốt ở đâu, lỗi chính ở đâu, cần sửa thế nào, kèm một lời động viên ngắn; không lặp lại nội dung bảng điểm chi tiết. exercises: 2–3 bài tập tương tự nhưng nhắm đúng lỗi vừa mắc, kèm đáp án / gợi ý chấm ngắn.",
+    "YÊU CẦU VIẾT NGẮN GỌN NHƯNG ĐỦ Ý (bắt buộc, ưu tiên cao nhất về văn phong): mọi nhận xét viết ngắn, đi thẳng vào ý chính, KHÔNG lặp lại cùng một ý ở nhiều mục khác nhau, nhưng tuyệt đối không cắt mất ý chính — vẫn phải đủ: điểm mạnh cụ thể, lỗi chính kèm dẫn chứng, hướng khắc phục. Cụ thể: transcription tóm lược gọn theo từng ý/bài và trích nguyên văn các phép tính/câu quan trọng (tối đa ~120 từ). summary đúng 2 câu. comment trong steps và rubricAssessment: mỗi ý đúng 1 câu, có dẫn chứng trích từ bài làm. errors: tối đa 3 lỗi chính; description 1 câu kèm dẫn chứng trích nguyên văn (trong dấu ngoặc kép) và số lần lặp nếu lặp nhiều lần; fix 1 câu ngắn rõ cách sửa. strengths: 2–3 ý, mỗi ý 1 dòng ngắn, cụ thể, không khen chung chung. goals: 2–3 mục tiêu ngắn, mỗi mục 1 dòng, bám đúng lỗi vừa chấm. feedback gửi học sinh: 3–4 câu ngắn — làm tốt ở đâu, lỗi chính ở đâu, cần sửa thế nào, kèm một lời động viên ngắn; không lặp lại nội dung bảng điểm chi tiết. exercises: 2–3 bài tập tương tự nhưng nhắm đúng lỗi vừa mắc, kèm đáp án / gợi ý chấm ngắn.",
     "",
     "TUYỆT ĐỐI KHÔNG viết nhận xét, thư hay tin nhắn gửi phụ huynh trong bất kỳ mục nào của kết quả.",
     "",
     "ĐỊNH DẠNG CÔNG THỨC TOÁN HỌC CHUẨN SÁCH GIÁO KHOA (bắt buộc khi bài có biểu thức toán/lí/hóa): mọi biểu thức hoặc công thức toán học (lũy thừa, căn thức, phân số, phương trình, góc, vectơ, hệ phương trình) phải đặt trọn vẹn trong cặp dấu $...$ theo chuẩn LaTeX — ví dụ: $2^3$, $x^{n+1}$, $\\sqrt{x + 1}$, $\\sqrt[3]{27}$, $\\frac{3}{4}$, $\\frac{x + 1}{2}$, $\\widehat{ABC} = 90^\\circ$, $\\overrightarrow{AB}$, $\\begin{cases} x + y = 3 \\\\ x - y = 1 \\end{cases}$. Luôn dùng \\frac{tử}{mẫu} cho phân số (không viết dạng a/b trong công thức) và \\sqrt{biểu thức} cho căn thức. Riêng điểm số (ví dụ: 8/10) và ngày tháng (ví dụ: 05/12/2026) giữ nguyên dạng chữ thường, KHÔNG đặt trong $...$.",
     "",
-    "Thứ tự ảnh: ĐỀ BÀI (nếu có) ở đầu, rồi các trang BÀI LÀM theo thứ tự. Đọc đề trước, chấm bài làm sau. Chép lại trung thực; chỗ không đọc rõ ghi [không đọc rõ], không đoán. Điểm từng ý không vượt điểm tối đa của ý; tổng điểm bằng tổng điểm các ý.",
+    "Thứ tự ảnh: ĐỀ BÀI (nếu có) ở đầu, rồi các trang BÀI LÀM theo thứ tự. Đọc đề trước, chấm bài làm sau. Chỗ không đọc rõ ghi [không đọc rõ], không đoán. Điểm từng ý không vượt điểm tối đa của ý; tổng điểm bằng tổng điểm các ý.",
   ];
   return lines.filter((l): l is string => l !== null).join("\n");
 }
@@ -288,8 +290,37 @@ export function readErrorMessage(e: unknown): string {
 }
 
 function shortDetail(e: unknown): string {
-  const msg = readErrorMessage(e).replace(/\s+/g, " ").trim();
-  return msg.length > 300 ? msg.slice(0, 297) + "..." : msg;
+  let msg = readErrorMessage(e).trim();
+  for (let i = 0; i < 3; i++) {
+    if (!msg.startsWith("{")) break;
+    try {
+      const parsed = JSON.parse(msg) as {
+        error?: { code?: number; status?: string; message?: string } | string;
+        message?: string;
+      };
+      if (parsed.error && typeof parsed.error === "object") {
+        const inner = parsed.error.message ?? "";
+        const prefix = [parsed.error.code, parsed.error.status]
+          .filter(Boolean)
+          .join(" ");
+        msg = inner.startsWith("{")
+          ? inner
+          : prefix && inner
+            ? `${prefix}: ${inner}`
+            : inner || prefix || msg;
+      } else if (typeof parsed.error === "string") {
+        msg = parsed.error;
+      } else if (typeof parsed.message === "string") {
+        msg = parsed.message;
+      } else {
+        break;
+      }
+    } catch {
+      break;
+    }
+  }
+  const clean = msg.replace(/\s+/g, " ").trim();
+  return clean.length > 220 ? clean.slice(0, 217) + "..." : clean;
 }
 
 function isAuthError(msg: string): boolean {
@@ -301,7 +332,7 @@ function isQuotaError(msg: string): boolean {
 }
 
 function isRetryableError(msg: string): boolean {
-  return /503|UNAVAILABLE|overloaded|404|NOT_FOUND|Failed to fetch|NetworkError|network/i.test(
+  return /503|UNAVAILABLE|overloaded|404|NOT_FOUND|Failed to fetch|NetworkError|network|timeout|aborted|TimeoutError|AbortError/i.test(
     msg,
   );
 }
@@ -328,7 +359,10 @@ function genericError(e: unknown): Error {
   );
 }
 
-export async function gradeOnServer(input: GradeInput): Promise<GradingResult> {
+export async function gradeOnServer(
+  input: GradeInput,
+  onProgress?: () => void,
+): Promise<GradingResult> {
   if (!Array.isArray(input?.images) || input.images.length === 0) {
     throw new Error("Chưa có ảnh bài làm nào để chấm.");
   }
@@ -371,71 +405,90 @@ export async function gradeOnServer(input: GradeInput): Promise<GradingResult> {
     });
   });
 
-  const callModel = async (model: string): Promise<string | undefined> => {
-    const response = await ai.models.generateContent({
+  const callModel = async (
+    model: string,
+    timeoutMs: number,
+  ): Promise<string> => {
+    const config: {
+      responseMimeType: string;
+      responseSchema: typeof responseSchema;
+      abortSignal: AbortSignal;
+      thinkingConfig?: { thinkingLevel: ThinkingLevel };
+    } = {
+      responseMimeType: "application/json",
+      responseSchema,
+      abortSignal: AbortSignal.timeout(timeoutMs),
+    };
+
+    if (model === GEMINI_MODEL) {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
+
+    const stream = await ai.models.generateContentStream({
       model,
       contents: [{ role: "user", parts }],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema,
-      },
+      config,
     });
-    return response.text;
+
+    let fullText = "";
+    for await (const chunk of stream) {
+      if (chunk.text) {
+        fullText += chunk.text;
+        onProgress?.();
+      }
+    }
+    return fullText;
   };
 
-  let text: string | undefined;
+  let text: string;
   try {
-    text = await callModel(GEMINI_MODEL);
+    text = await callModel(GEMINI_MODEL, PRIMARY_TIMEOUT_MS);
   } catch (e) {
     const msg = readErrorMessage(e);
-    console.warn(`[gradeOnServer] ${GEMINI_MODEL} attempt 1 failed:`, shortDetail(e));
+    console.warn(`[gradeOnServer] ${GEMINI_MODEL} failed:`, shortDetail(e));
     if (isAuthError(msg)) throw authError(e);
     if (isQuotaError(msg)) throw quotaError(e);
     if (!isRetryableError(msg)) throw genericError(e);
-    await sleep(2000);
+
+    // Chuyển ngay sang mô hình dự phòng tốc độ cao để tránh chờ lâu / hết giờ trên Vercel.
     try {
-      text = await callModel(GEMINI_MODEL);
+      text = await callModel(GEMINI_FALLBACK_MODEL, FALLBACK_TIMEOUT_MS);
     } catch (e2) {
       const msg2 = readErrorMessage(e2);
-      console.warn(`[gradeOnServer] ${GEMINI_MODEL} attempt 2 failed:`, shortDetail(e2));
+      console.warn(
+        `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 1 failed:`,
+        shortDetail(e2),
+      );
       if (isAuthError(msg2)) throw authError(e2);
       if (isQuotaError(msg2)) throw quotaError(e2);
+      if (!isRetryableError(msg2)) {
+        throw new Error(
+          `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e2)})`,
+        );
+      }
+
+      await sleep(800);
       try {
-        text = await callModel(GEMINI_FALLBACK_MODEL);
+        text = await callModel(GEMINI_FALLBACK_MODEL, 15_000);
       } catch (e3) {
         const msg3 = readErrorMessage(e3);
         console.warn(
-          `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 1 failed:`,
+          `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 2 failed:`,
           shortDetail(e3),
         );
         if (isAuthError(msg3)) throw authError(e3);
         if (isQuotaError(msg3)) throw quotaError(e3);
-        if (isRetryableError(msg3)) {
-          await sleep(1500);
-          try {
-            text = await callModel(GEMINI_FALLBACK_MODEL);
-          } catch (e4) {
-            const msg4 = readErrorMessage(e4);
-            console.warn(
-              `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 2 failed:`,
-              shortDetail(e4),
-            );
-            if (isAuthError(msg4)) throw authError(e4);
-            if (isQuotaError(msg4)) throw quotaError(e4);
-            throw new Error(
-              `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e2)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e4)})`,
-            );
-          }
-        } else {
-          throw new Error(
-            `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e2)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
-          );
-        }
+        const isOverloaded = /503|UNAVAILABLE|overloaded/i.test(msg3);
+        throw new Error(
+          isOverloaded
+            ? `Máy chủ Gemini hiện đang quá tải tạm thời (503). Cô đợi vài giây rồi bấm chấm lại nhé. (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`
+            : `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
+        );
       }
     }
   }
 
-  if (!text) {
+  if (!text.trim()) {
     throw new Error(
       "Gemini trả về kết quả trống. Bạn bấm chấm lại giúp mình nhé.",
     );
@@ -449,21 +502,27 @@ export async function gradeOnServer(input: GradeInput): Promise<GradingResult> {
   }
 }
 
-interface ServerlessRequest {
+export interface ServerlessRequest {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
   [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array | string>;
 }
 
-interface ServerlessResponse {
+export interface ServerlessResponse {
   statusCode: number;
   setHeader: (name: string, value: string) => void;
+  write?: (chunk: string) => boolean;
   end: (chunk?: string) => void;
   status?: (code: number) => ServerlessResponse;
   json?: (payload: unknown) => void;
 }
 
-function sendJson(res: ServerlessResponse, statusCode: number, payload: unknown): void {
+function sendJson(
+  res: ServerlessResponse,
+  statusCode: number,
+  payload: unknown,
+): void {
   if (typeof res.status === "function") {
     const statusRes = res.status(statusCode);
     if (typeof statusRes?.json === "function") {
@@ -474,6 +533,15 @@ function sendJson(res: ServerlessResponse, statusCode: number, payload: unknown)
   res.statusCode = statusCode;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.end(JSON.stringify(payload));
+}
+
+function getHeader(
+  headers: Record<string, string | string[] | undefined> | undefined,
+  name: string,
+): string {
+  if (!headers) return "";
+  const val = headers[name] ?? headers[name.toLowerCase()];
+  return Array.isArray(val) ? val.join(",") : (val ?? "");
 }
 
 async function parseRequestBody(req: ServerlessRequest): Promise<GradeInput> {
@@ -509,7 +577,7 @@ async function parseRequestBody(req: ServerlessRequest): Promise<GradeInput> {
   return JSON.parse(raw) as GradeInput;
 }
 
-export default async function handler(
+export async function handleGradeHttp(
   req: ServerlessRequest,
   res: ServerlessResponse,
 ): Promise<void> {
@@ -528,19 +596,74 @@ export default async function handler(
     return;
   }
 
+  const wantsStream =
+    getHeader(req.headers, "accept").includes("application/x-ndjson") &&
+    typeof res.write === "function";
+
+  let input: GradeInput;
   try {
-    const input = await parseRequestBody(req);
+    input = await parseRequestBody(req);
+  } catch (e) {
+    sendJson(res, 400, { error: readErrorMessage(e) });
+    return;
+  }
+
+  if (!Array.isArray(input?.images) || input.images.length === 0) {
+    sendJson(res, 400, { error: "Chưa có ảnh bài làm nào để chấm." });
+    return;
+  }
+
+  if (wantsStream && res.write) {
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.write('{"type":"status","step":"grading"}\n');
+
+    let lastWriteAt = Date.now();
+    const heartbeat = setInterval(() => {
+      if (Date.now() - lastWriteAt >= 1800) {
+        try {
+          res.write?.('{"type":"ping"}\n');
+          lastWriteAt = Date.now();
+        } catch {
+          // ignore broken pipe
+        }
+      }
+    }, 1000);
+
+    try {
+      const result = await gradeOnServer(input, () => {
+        if (Date.now() - lastWriteAt >= 1500) {
+          try {
+            res.write?.('{"type":"ping"}\n');
+            lastWriteAt = Date.now();
+          } catch {
+            // ignore broken pipe
+          }
+        }
+      });
+      res.write(`${JSON.stringify({ type: "result", data: result })}\n`);
+      res.end();
+    } catch (e) {
+      res.write(
+        `${JSON.stringify({ type: "error", error: readErrorMessage(e) })}\n`,
+      );
+      res.end();
+    } finally {
+      clearInterval(heartbeat);
+    }
+    return;
+  }
+
+  try {
     const result = await gradeOnServer(input);
     sendJson(res, 200, result);
   } catch (e) {
     const msg = readErrorMessage(e);
-    const status =
-      msg.includes("Chưa có ảnh") ||
-      msg.includes("không hợp lệ") ||
-      msg.includes("Chưa có dữ liệu") ||
-      e instanceof SyntaxError
-        ? 400
-        : 500;
+    const status = msg.includes("Chưa có ảnh") ? 400 : 500;
     sendJson(res, status, { error: msg });
   }
 }
+
+export default handleGradeHttp;

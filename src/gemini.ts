@@ -92,7 +92,10 @@ export async function gradeSubmission(
   try {
     response = await fetch("/api/grade", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson, application/json",
+      },
       body: JSON.stringify(input),
     });
   } catch (e) {
@@ -100,6 +103,50 @@ export async function gradeSubmission(
     throw new Error(
       `Không kết nối được tới máy chủ chấm bài. Cô kiểm tra mạng rồi thử lại nhé. (${detail})`,
     );
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  if (response.ok && contentType.includes("application/x-ndjson") && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: GradingResult | null = null;
+
+    const handleLine = (line: string) => {
+      if (!line) return;
+      const msg = JSON.parse(line) as
+        | { type: "ping" | "status" }
+        | { type: "result"; data: GradingResult }
+        | { type: "error"; error: string };
+      if (msg.type === "error") {
+        throw new Error(msg.error);
+      }
+      if (msg.type === "result") {
+        finalResult = msg.data;
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIdx = buffer.indexOf("\n");
+      while (newlineIdx !== -1) {
+        const line = buffer.slice(0, newlineIdx).trim();
+        buffer = buffer.slice(newlineIdx + 1);
+        handleLine(line);
+        newlineIdx = buffer.indexOf("\n");
+      }
+    }
+    const tail = buffer.trim();
+    if (tail) handleLine(tail);
+
+    if (!finalResult || !("totalScore" in finalResult)) {
+      throw new Error(
+        "Máy chủ trả về kết quả chưa đúng cấu trúc phiếu chấm. Cô bấm chấm lại nhé.",
+      );
+    }
+    return finalResult;
   }
 
   const payload = (await response.json().catch(() => null)) as
@@ -116,6 +163,11 @@ export async function gradeSubmission(
     if (response.status === 413 && !payload?.error) {
       throw new Error(
         "Tổng dung lượng ảnh hơi lớn cho một lần gửi (lỗi 413). Cô hãy giảm bớt số ảnh hoặc cắt gọn ảnh rồi chấm lại nhé.",
+      );
+    }
+    if (response.status === 504 && !payload?.error) {
+      throw new Error(
+        "Máy chủ xử lý quá thời gian cho phép (lỗi 504). Cô thử chấm ít ảnh hơn trong một lần (1–3 ảnh rõ nét) rồi bấm chấm lại nhé.",
       );
     }
     throw new Error(
