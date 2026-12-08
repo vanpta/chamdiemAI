@@ -126,7 +126,7 @@ const REPORT_FONT_FAMILY =
 
 const REPORT_FONT_LINKS = `<link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap" crossorigin="anonymous" />`;
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400;1,600&family=Poppins:wght@400;500;600;700&display=swap" crossorigin="anonymous" />`;
 
 /** Bỏ tiền tố "Bài 1.", "Bài tập 1:", "Câu 1:" nếu AI lỡ lặp lại ở đầu đề bài. */
 export function stripExercisePrefix(text: string): string {
@@ -179,10 +179,10 @@ const DOCUMENT_CSS = `
     display: inline-block; background: linear-gradient(135deg, #eab308, #d97706); color: #fff;
     font-weight: 700; font-size: 11px; padding: 3px 11px; border-radius: 999px; letter-spacing: .06em;
   }
-  .summary { font-size: 13.5px; line-height: 1.5; margin: 7px 0 0; color: #2b2130; }
+  .summary { font-size: 13.5px; line-height: 1.62; margin: 7px 0 0; color: #2b2130; }
   h2 { font-size: 14.5px; margin: 16px 0 7px; color: #9d174d; font-weight: 700; }
   .table-wrap { border: 1px solid #ecd4df; border-radius: 10px; overflow: hidden; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.56; }
   th, td { border-bottom: 1px solid #f1e3ea; padding: 7px 9px; vertical-align: top; text-align: left; }
   th { background: linear-gradient(90deg, #9d174d, #be185d); color: #fff; font-weight: 600; font-size: 12.5px; border-bottom: none; }
   tbody tr:nth-child(even) { background: #fffbfd; }
@@ -212,22 +212,22 @@ const DOCUMENT_CSS = `
     border: 1.5px solid #f2c6da;
   }
   .callout-feedback h2 { margin: 0 0 5px; font-size: 14px; color: #9d174d; }
-  ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; }
-  li { margin-bottom: 4px; }
+  ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.62; }
+  li { margin-bottom: 5px; }
   li:last-child { margin-bottom: 0; }
-  p.body { font-size: 13.5px; line-height: 1.55; margin: 0; text-align: justify; }
+  p.body { font-size: 13.5px; line-height: 1.65; margin: 0; text-align: justify; }
   .sign { margin: 6px 0 0; text-align: right; font-size: 12.5px; font-weight: 600; color: #9d174d; }
   .err b { color: #b91c1c; }
   .err-fix { color: #166534; font-weight: 500; }
   .sheet .info { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; margin-top: 4px; color: #6b5e68; }
   .sheet .info b { color: #2b2130; }
   .exercise-note { background: #fdf2f8; border: 1px solid #f2d5e3; border-radius: 9px; padding: 8px 12px; font-size: 13px; margin: 0 0 12px; }
-  .sheet .ex { margin-top: 12px; font-size: 13.8px; line-height: 1.5; border: 1px solid #f0dde6; border-radius: 10px; padding: 10px 14px; }
+  .sheet .ex { margin-top: 12px; font-size: 13.8px; line-height: 1.65; border: 1px solid #f0dde6; border-radius: 10px; padding: 10px 14px; }
   .sheet .ex p { margin: 0; }
   .sheet .ex-num { display: inline-block; background: #be185d; color: #fff; font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; margin-right: 6px; }
   .sheet .lines { margin-top: 6px; }
   .sheet .lines div { border-bottom: 1px dotted #cbb7c2; height: 24px; }
-  .sheet .answers { margin-top: 16px; border: 1.5px dashed #be185d; border-radius: 10px; background: #fff9fc; padding: 10px 14px; font-size: 13px; line-height: 1.5; }
+  .sheet .answers { margin-top: 16px; border: 1.5px dashed #be185d; border-radius: 10px; background: #fff9fc; padding: 10px 14px; font-size: 13px; line-height: 1.62; }
   .sheet .answers h2 { font-size: 14px; margin: 0 0 6px; color: #9d174d; }
   .sheet .answers p { margin: 4px 0; }
   .page-break { break-before: page; page-break-before: always; }

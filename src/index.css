@@ -211,11 +211,11 @@ textarea { resize: vertical; }
   font-weight: 700; font-size: 11.5px; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.06em;
   box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
 }
-.summary-text { margin: 8px 0 0; font-size: 14px; line-height: 1.55; color: var(--text); }
+.summary-text { margin: 8px 0 0; font-size: 14px; line-height: 1.65; color: var(--text); }
 
 .report h3.sec { margin: 18px 0 8px; font-size: 15px; font-weight: 700; color: var(--accent-dark); display: flex; align-items: center; gap: 6px; }
 .table-wrap { border: 1px solid #ecd4df; border-radius: 12px; overflow: hidden; }
-table.detail { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.detail { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.58; }
 table.detail th, table.detail td { border-bottom: 1px solid #f1e3ea; padding: 8px 10px; text-align: left; vertical-align: top; }
 table.detail th { background: linear-gradient(90deg, #9d174d, #be185d); color: #fff; font-weight: 600; font-size: 13px; border-bottom: none; }
 table.detail tbody tr:nth-child(even) { background: #fffbfd; }
@@ -238,7 +238,7 @@ table.detail td.pts-bad { color: var(--bad); }
 }
 .callout h3.sec { margin: 0 0 7px; }
 .callout-good { background: #f4fbf7; border-color: #cbead8; border-left: 4px solid #15803d; }
-.callout-good h3.sec { color: #166534; }
+.callout-good h2, .callout-good h3.sec { color: #166534; }
 .callout-warn { background: #fff8f8; border-color: #f5d2d2; border-left: 4px solid #dc2626; }
 .callout-warn h3.sec { color: #991b1b; }
 .callout-goal { background: #fffcf3; border-color: #f1dfb0; border-left: 4px solid #d97706; }
@@ -250,12 +250,12 @@ table.detail td.pts-bad { color: var(--bad); }
 }
 .callout-feedback h3.sec { margin: 0 0 6px; color: var(--accent-dark); }
 
-.plain-list { margin: 0; padding-left: 18px; font-size: 13.8px; line-height: 1.55; }
-.plain-list li { margin-bottom: 5px; }
+.plain-list { margin: 0; padding-left: 18px; font-size: 13.8px; line-height: 1.65; }
+.plain-list li { margin-bottom: 6px; }
 .plain-list li:last-child { margin-bottom: 0; }
 .err-type { font-weight: 700; color: var(--bad); }
 .err-fix { color: #166534; font-weight: 500; }
-.feedback-text { font-size: 14px; line-height: 1.6; text-align: justify; margin: 0; white-space: pre-wrap; color: var(--text); }
+.feedback-text { font-size: 14px; line-height: 1.68; text-align: justify; margin: 0; white-space: pre-wrap; color: var(--text); }
 .feedback-sign { margin: 8px 0 0; text-align: right; font-size: 13px; font-weight: 600; color: var(--accent-dark); }
 .action-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .checkline { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; }
@@ -345,9 +345,24 @@ details.transcript pre { white-space: pre-wrap; font: inherit; font-size: 13.5px
   body { background: #fff; }
 }
 
-/* ---- Công thức toán học chuẩn (số mũ, căn thức, phân số) ---- */
+/* ---- Công thức toán học chuẩn sách giáo khoa (số mũ, căn thức, phân số) ---- */
+.math-expr {
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  font-size: 1.07em;
+  letter-spacing: 0.01em;
+}
+.math-var {
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  font-style: italic;
+  padding-right: 0.04em;
+}
+.math-upright {
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  font-style: normal;
+}
+
 .math-sup, .math-sub {
-  font-size: 0.74em;
+  font-size: 0.72em;
   line-height: 0;
   position: relative;
   vertical-align: baseline;
@@ -358,54 +373,154 @@ details.transcript pre { white-space: pre-wrap; font: inherit; font-size: 13.5px
 .math-frac {
   display: inline-flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   vertical-align: middle;
-  margin: 0.08em 0.18em;
-  font-size: 0.9em;
-  line-height: 1.15;
+  margin: 0.14em 0.18em;
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  font-size: 0.94em;
+  line-height: 1.18;
+  white-space: nowrap;
+  text-align: center;
 }
 .math-frac .math-num {
-  border-bottom: 1.3px solid currentColor;
-  padding: 0 0.28em 1.5px;
+  display: block;
+  border-bottom: 1.35px solid currentColor;
+  padding: 0.04em 0.3em 0.22em;
   text-align: center;
-  width: 100%;
 }
 .math-frac .math-den {
-  padding: 1.5px 0.28em 0;
+  display: block;
+  padding: 0.22em 0.3em 0.04em;
   text-align: center;
+}
+.math-frac .math-frac,
+.math-sqrt .math-frac {
+  font-size: 0.88em;
+  margin: 0.06em 0.1em;
 }
 
 .math-sqrt {
   display: inline-flex;
   align-items: stretch;
   vertical-align: middle;
-  margin: 0.08em 0.1em;
+  margin: 0.12em 0.14em;
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  white-space: nowrap;
 }
 .math-root-idx {
   font-size: 0.68em;
   line-height: 1;
-  align-self: flex-start;
-  margin-right: -0.32em;
-  margin-top: 0.04em;
+  align-self: center;
+  margin-bottom: 0.52em;
+  margin-right: -0.26em;
+  padding-left: 0.06em;
   position: relative;
   z-index: 1;
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+}
+.math-sqrt-sign {
+  position: relative;
+  width: 0.78em;
+  min-width: 11px;
+  flex: none;
+  display: block;
 }
 .math-sqrt-hook {
-  width: 0.68em;
-  min-width: 9px;
-  flex: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
   overflow: visible;
 }
 .math-radicand {
-  border-top: 1.35px solid currentColor;
-  padding: 0.12em 0.24em 0 0.12em;
-  line-height: 1.25;
+  display: inline-block;
+  border-top: 1.4px solid currentColor;
+  margin-left: -0.5px;
+  padding: 0.24em 0.26em 0.06em 0.12em;
+  line-height: 1.26;
 }
 
 .math-overline {
   border-top: 1.3px solid currentColor;
-  padding-top: 0.05em;
+  padding-top: 0.08em;
   display: inline-block;
   line-height: 1.15;
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  white-space: nowrap;
+}
+.math-vec, .math-hat {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  vertical-align: baseline;
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+.math-vec-arrow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 0.42em;
+  min-height: 6px;
+  margin-bottom: -0.02em;
+}
+.math-vec-shaft {
+  flex: 1;
+  height: 1.25px;
+  background: currentColor;
+}
+.math-vec-tip {
+  width: 0.34em;
+  height: 0.44em;
+  min-width: 4px;
+  min-height: 6px;
+  flex: none;
+  display: block;
+}
+.math-hat-svg {
+  width: 100%;
+  height: 0.3em;
+  min-height: 4px;
+  display: block;
+  margin-bottom: 0.02em;
+}
+.math-vec-body, .math-hat-body {
+  display: inline-block;
+  text-align: center;
+  padding: 0 0.06em;
+}
+.math-cases {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+  margin: 0.12em 0.16em;
+  font-family: "STIX Two Text", "Noto Serif", "Cambria Math", "Times New Roman", Georgia, serif;
+  white-space: nowrap;
+}
+.math-cases-brace {
+  position: relative;
+  width: 0.65em;
+  min-width: 9px;
+  flex: none;
+}
+.math-cases-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.math-cases-rows {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.18em;
+  padding: 0.08em 0.15em 0.08em 0.18em;
+  line-height: 1.35;
+}
+.math-case-row {
+  display: block;
+  text-align: left;
 }

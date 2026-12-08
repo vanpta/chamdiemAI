@@ -108,6 +108,11 @@ export async function gradeSubmission(
     | null;
 
   if (!response.ok) {
+    if (response.status === 404 && !payload?.error) {
+      throw new Error(
+        "Không tìm thấy đường dẫn chấm bài (/api/grade — lỗi 404). Cô vui lòng tải lại trang hoặc thử lại nhé.",
+      );
+    }
     throw new Error(
       payload?.error ||
         `Chưa chấm được bài này (mã lỗi ${response.status}). Cô thử lại nhé.`,

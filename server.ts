@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import express from "express";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -243,7 +244,7 @@ function buildPrompt(input: GradeInput): string {
     "",
     "TUYỆT ĐỐI KHÔNG viết nhận xét, thư hay tin nhắn gửi phụ huynh trong bất kỳ mục nào của kết quả.",
     "",
-    "ĐỊNH DẠNG CÔNG THỨC TOÁN HỌC (bắt buộc khi bài có biểu thức toán/lí/hóa): mọi công thức có lũy thừa, căn thức hoặc phân số phải đặt trong cặp dấu $...$ theo chuẩn LaTeX — ví dụ: $2^3$, $x^{n+1}$, $\\sqrt{x + 1}$, $\\sqrt[3]{27}$, $\\frac{3}{4}$, $\\frac{x+1}{2}$. Riêng điểm số (ví dụ: 8/10) và ngày tháng (ví dụ: 05/12/2026) giữ nguyên dạng chữ thường, KHÔNG đặt trong $...$.",
+    "ĐỊNH DẠNG CÔNG THỨC TOÁN HỌC CHUẨN SÁCH GIÁO KHOA (bắt buộc khi bài có biểu thức toán/lí/hóa): mọi biểu thức hoặc công thức toán học (lũy thừa, căn thức, phân số, phương trình, góc, vectơ, hệ phương trình) phải đặt trọn vẹn trong cặp dấu $...$ theo chuẩn LaTeX — ví dụ: $2^3$, $x^{n+1}$, $\\sqrt{x + 1}$, $\\sqrt[3]{27}$, $\\frac{3}{4}$, $\\frac{x + 1}{2}$, $\\widehat{ABC} = 90^\\circ$, $\\overrightarrow{AB}$, $\\begin{cases} x + y = 3 \\\\ x - y = 1 \\end{cases}$. Luôn dùng \\frac{tử}{mẫu} cho phân số (không viết dạng a/b trong công thức) và \\sqrt{biểu thức} cho căn thức. Riêng điểm số (ví dụ: 8/10) và ngày tháng (ví dụ: 05/12/2026) giữ nguyên dạng chữ thường, KHÔNG đặt trong $...$.",
     "",
     "Thứ tự ảnh: ĐỀ BÀI (nếu có) ở đầu, rồi các trang BÀI LÀM theo thứ tự. Đọc đề trước, chấm bài làm sau. Chép lại trung thực; chỗ không đọc rõ ghi [không đọc rõ], không đoán. Điểm từng ý không vượt điểm tối đa của ý; tổng điểm bằng tổng điểm các ý.",
   ];
@@ -385,6 +386,7 @@ async function gradeOnServer(input: GradeInput): Promise<GradingResult> {
     text = await callModel(GEMINI_MODEL);
   } catch (e) {
     const msg = errorMessage(e);
+    console.warn(`[gradeOnServer] ${GEMINI_MODEL} attempt 1 failed:`, shortDetail(e));
     if (isAuthError(msg)) throw authError(e);
     if (isQuotaError(msg)) throw quotaError(e);
     if (!isRetryableError(msg)) throw genericError(e);
@@ -393,15 +395,34 @@ async function gradeOnServer(input: GradeInput): Promise<GradingResult> {
       text = await callModel(GEMINI_MODEL);
     } catch (e2) {
       const msg2 = errorMessage(e2);
+      console.warn(`[gradeOnServer] ${GEMINI_MODEL} attempt 2 failed:`, shortDetail(e2));
       if (isAuthError(msg2)) throw authError(e2);
       if (isQuotaError(msg2)) throw quotaError(e2);
       try {
         text = await callModel(GEMINI_FALLBACK_MODEL);
       } catch (e3) {
         const msg3 = errorMessage(e3);
+        console.warn(`[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 1 failed:`, shortDetail(e3));
         if (isAuthError(msg3)) throw authError(e3);
         if (isQuotaError(msg3)) throw quotaError(e3);
-        throw genericError(e3);
+        if (isRetryableError(msg3)) {
+          await sleep(1500);
+          try {
+            text = await callModel(GEMINI_FALLBACK_MODEL);
+          } catch (e4) {
+            const msg4 = errorMessage(e4);
+            console.warn(`[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 2 failed:`, shortDetail(e4));
+            if (isAuthError(msg4)) throw authError(e4);
+            if (isQuotaError(msg4)) throw quotaError(e4);
+            throw new Error(
+              `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e2)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e4)})`,
+            );
+          }
+        } else {
+          throw new Error(
+            `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e2)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
+          );
+        }
       }
     }
   }
@@ -426,7 +447,11 @@ async function startServer() {
 
   app.use(express.json({ limit: "50mb" }));
 
-  app.post("/api/grade", async (req, res) => {
+  app.get("/favicon.ico", (_req, res) => {
+    res.status(204).end();
+  });
+
+  app.post(["/api/grade", "/api/grade/"], async (req, res) => {
     try {
       const input = req.body as GradeInput;
       const result = await gradeOnServer(input);
@@ -438,24 +463,32 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint không tồn tại." });
+  });
+
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const distDir = path.join(__dirname, "dist");
+  const distIndexHtml = path.join(distDir, "index.html");
+  const useStaticDist =
+    process.env.NODE_ENV === "production" && fs.existsSync(distIndexHtml);
+
+  if (useStaticDist) {
+    app.use(express.static(distDir));
+    app.use((req, res, next) => {
+      if (req.method === "GET" && !req.path.startsWith("/api")) {
+        res.sendFile(distIndexHtml);
+      } else {
+        next();
+      }
+    });
+  } else {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true, host: "0.0.0.0", port: PORT },
       appType: "spa",
     });
     app.use(vite.middlewares);
-  } else {
-    const __dirname = path.dirname(fileURLToPath(import.meta.url));
-    const distDir = path.join(__dirname, "dist");
-    app.use(express.static(distDir));
-    app.use((req, res, next) => {
-      if (req.method === "GET" && !req.path.startsWith("/api")) {
-        res.sendFile(path.join(distDir, "index.html"));
-      } else {
-        next();
-      }
-    });
   }
 
   app.listen(PORT, "0.0.0.0", () => {
