@@ -110,7 +110,12 @@ export async function gradeSubmission(
   if (!response.ok) {
     if (response.status === 404 && !payload?.error) {
       throw new Error(
-        "Không tìm thấy đường dẫn chấm bài (/api/grade — lỗi 404). Cô vui lòng tải lại trang hoặc thử lại nhé.",
+        "Không tìm thấy đường dẫn chấm bài (/api/grade — lỗi 404). Cô vui lòng tải lại trang hoặc kiểm tra cấu hình triển khai nhé.",
+      );
+    }
+    if (response.status === 413 && !payload?.error) {
+      throw new Error(
+        "Tổng dung lượng ảnh hơi lớn cho một lần gửi (lỗi 413). Cô hãy giảm bớt số ảnh hoặc cắt gọn ảnh rồi chấm lại nhé.",
       );
     }
     throw new Error(
