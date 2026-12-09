@@ -440,6 +440,30 @@ export async function gradeOnServer(
     return fullText;
   };
 
+  // Hạn mức miễn phí của Gemini tính riêng cho từng model: một model hết
+  // lượt (429) thì các model khác vẫn còn lượt. Hàm này lần lượt thử các
+  // model phụ trước khi chịu báo hết hạn mức.
+  const EXTRA_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+  ];
+  const tryExtraModels = async (firstError: unknown): Promise<string> => {
+    let lastError: unknown = firstError;
+    for (const m of EXTRA_MODELS) {
+      try {
+        return await callModel(m, 15_000);
+      } catch (eX) {
+        const msgX = readErrorMessage(eX);
+        console.warn(`[gradeOnServer] ${m} failed:`, shortDetail(eX));
+        if (isAuthError(msgX)) throw authError(eX);
+        lastError = eX;
+      }
+    }
+    if (isQuotaError(readErrorMessage(lastError))) throw quotaError(lastError);
+    throw genericError(lastError);
+  };
+
   let text: string;
   try {
     text = await callModel(GEMINI_MODEL, PRIMARY_TIMEOUT_MS);
@@ -447,43 +471,62 @@ export async function gradeOnServer(
     const msg = readErrorMessage(e);
     console.warn(`[gradeOnServer] ${GEMINI_MODEL} failed:`, shortDetail(e));
     if (isAuthError(msg)) throw authError(e);
-    if (isQuotaError(msg)) throw quotaError(e);
-    if (!isRetryableError(msg)) throw genericError(e);
-
-    // Chuyển ngay sang mô hình dự phòng tốc độ cao để tránh chờ lâu / hết giờ trên Vercel.
-    try {
-      text = await callModel(GEMINI_FALLBACK_MODEL, FALLBACK_TIMEOUT_MS);
-    } catch (e2) {
-      const msg2 = readErrorMessage(e2);
-      console.warn(
-        `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 1 failed:`,
-        shortDetail(e2),
-      );
-      if (isAuthError(msg2)) throw authError(e2);
-      if (isQuotaError(msg2)) throw quotaError(e2);
-      if (!isRetryableError(msg2)) {
-        throw new Error(
-          `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e2)})`,
-        );
-      }
-
-      await sleep(800);
+    if (isQuotaError(msg)) {
+      // Model chính hết hạn mức: chuyển sang model dự phòng, rồi lần lượt
+      // các model phụ (mỗi model có hạn mức riêng) trước khi báo hết lượt.
       try {
-        text = await callModel(GEMINI_FALLBACK_MODEL, 15_000);
-      } catch (e3) {
-        const msg3 = readErrorMessage(e3);
+        text = await callModel(GEMINI_FALLBACK_MODEL, FALLBACK_TIMEOUT_MS);
+      } catch (e2) {
+        const msg2 = readErrorMessage(e2);
         console.warn(
-          `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 2 failed:`,
-          shortDetail(e3),
+          `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} failed:`,
+          shortDetail(e2),
         );
-        if (isAuthError(msg3)) throw authError(e3);
-        if (isQuotaError(msg3)) throw quotaError(e3);
-        const isOverloaded = /503|UNAVAILABLE|overloaded/i.test(msg3);
-        throw new Error(
-          isOverloaded
-            ? `Máy chủ Gemini hiện đang quá tải tạm thời (503). Cô đợi vài giây rồi bấm chấm lại nhé. (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`
-            : `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
+        if (isAuthError(msg2)) throw authError(e2);
+        text = await tryExtraModels(e2);
+      }
+    } else if (!isRetryableError(msg)) {
+      throw genericError(e);
+    } else {
+      // Chuyển ngay sang mô hình dự phòng tốc độ cao để tránh chờ lâu / hết giờ trên Vercel.
+      try {
+        text = await callModel(GEMINI_FALLBACK_MODEL, FALLBACK_TIMEOUT_MS);
+      } catch (e2) {
+        const msg2 = readErrorMessage(e2);
+        console.warn(
+          `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 1 failed:`,
+          shortDetail(e2),
         );
+        if (isAuthError(msg2)) throw authError(e2);
+        if (isQuotaError(msg2)) {
+          text = await tryExtraModels(e2);
+        } else if (!isRetryableError(msg2)) {
+          throw new Error(
+            `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e2)})`,
+          );
+        } else {
+          await sleep(800);
+          try {
+            text = await callModel(GEMINI_FALLBACK_MODEL, 15_000);
+          } catch (e3) {
+            const msg3 = readErrorMessage(e3);
+            console.warn(
+              `[gradeOnServer] ${GEMINI_FALLBACK_MODEL} attempt 2 failed:`,
+              shortDetail(e3),
+            );
+            if (isAuthError(msg3)) throw authError(e3);
+            if (isQuotaError(msg3)) {
+              text = await tryExtraModels(e3);
+            } else {
+              const isOverloaded = /503|UNAVAILABLE|overloaded/i.test(msg3);
+              throw new Error(
+                isOverloaded
+                  ? `Máy chủ Gemini hiện đang quá tải tạm thời (503). Cô đợi vài giây rồi bấm chấm lại nhé. (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`
+                  : `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
+              );
+            }
+          }
+        }
       }
     }
   }
