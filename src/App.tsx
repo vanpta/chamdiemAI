@@ -119,6 +119,52 @@ function saveHistory(entries: HistoryEntry[]): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Đồng bộ lịch sử lên mây (Vercel Blob qua /api/history): đổi máy / đổi trình
+// duyệt vẫn thấy phiếu cũ. Mọi lỗi mạng đều nuốt im lặng — localStorage vẫn
+// là bản đệm tại máy, đồng bộ hỏng không bao giờ chặn chấm hay làm mất phiếu.
+// ---------------------------------------------------------------------------
+
+async function cloudFetchHistory(): Promise<HistoryEntry[] | null> {
+  try {
+    const resp = await fetch("/api/history");
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { entries?: unknown };
+    if (!Array.isArray(data.entries)) return null;
+    return data.entries.filter(
+      (e): e is HistoryEntry =>
+        !!e &&
+        typeof e === "object" &&
+        typeof (e as HistoryEntry).id === "string" &&
+        typeof (e as HistoryEntry).createdAt === "string",
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function cloudSaveEntry(entry: HistoryEntry): Promise<void> {
+  try {
+    await fetch("/api/history", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(entry),
+    });
+  } catch {
+    // Bỏ qua: phiếu vẫn còn trong localStorage của máy này.
+  }
+}
+
+async function cloudDeleteEntry(id: string): Promise<void> {
+  try {
+    await fetch(`/api/history?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  } catch {
+    // Bỏ qua: xoá trên mây hỏng không chặn thao tác tại máy.
+  }
+}
+
 function newId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -595,6 +641,29 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
+
+  // Mở app: gộp lịch sử trên mây với lịch sử tại máy (trùng thì tính là một);
+  // phiếu chỉ có tại máy được đẩy lên mây một lần để các máy khác cũng thấy.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const cloud = await cloudFetchHistory();
+      if (cancelled || !cloud) return;
+      setHistory((prev) => {
+        const cloudIds = new Set(cloud.map((e) => e.id));
+        const localOnly = prev.filter((e) => !cloudIds.has(e.id));
+        localOnly.forEach((e) => void cloudSaveEntry(e));
+        const merged = [...cloud, ...localOnly].sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        );
+        saveHistory(merged);
+        return merged;
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [current, setCurrent] = useState<HistoryEntry | null>(null);
   const [showExercise, setShowExercise] = useState(false);
   const [includeAnswers, setIncludeAnswers] = useState(false);
@@ -723,6 +792,7 @@ export function App() {
       const next = [entry, ...history];
       setHistory(next);
       saveHistory(next);
+      void cloudSaveEntry(entry);
       setCurrent(entry);
       setShowExercise(false);
     } catch (e) {
@@ -741,6 +811,7 @@ export function App() {
     const next = history.filter((h) => h.id !== id);
     setHistory(next);
     saveHistory(next);
+    void cloudDeleteEntry(id);
     if (current?.id === id) setCurrent(null);
   }
 
@@ -1105,9 +1176,8 @@ export function App() {
               <h2>🕘 Lịch sử chấm ({history.length})</h2>
               {history.length === 0 ? (
                 <p style={{ fontSize: 13.5, color: "var(--dim)", margin: 0 }}>
-                  Chưa có phiếu chấm nào. Lịch sử lưu ngay trên trình duyệt
-                  của máy đang dùng — đổi máy / đổi trình duyệt sẽ không thấy
-                  lịch sử cũ.
+                  Chưa có phiếu chấm nào. Lịch sử được đồng bộ lên mây —
+                  đổi máy / đổi trình duyệt vẫn thấy đủ phiếu cũ.
                 </p>
               ) : (
                 history.map((h) => (

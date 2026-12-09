@@ -6,6 +6,9 @@
   "functions": {
     "api/grade.ts": {
       "maxDuration": 60
+    },
+    "api/history.ts": {
+      "maxDuration": 30
     }
   },
   "rewrites": [
