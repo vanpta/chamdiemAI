@@ -98,6 +98,20 @@ interface HistoryEntry {
   rubric: string;
   gradingSeconds: number | null;
   result: GradingResult;
+  /** Nhãn đợt khi phiếu được chấm bằng chế độ "Chấm hàng loạt". */
+  batchLabel?: string;
+}
+
+/** Một học sinh trong hàng chờ chấm hàng loạt. */
+interface BatchItem {
+  id: string;
+  name: string;
+  images: PendingImage[];
+  status: "pending" | "grading" | "done" | "error";
+  errorMsg?: string;
+  scoreText?: string;
+  entryId?: string;
+  batchLabel?: string;
 }
 
 function loadHistory(): HistoryEntry[] {
@@ -675,9 +689,16 @@ export function App() {
   );
   const [exportError, setExportError] = useState<string | null>(null);
   const [editingImage, setEditingImage] = useState<{
-    listKey: "question" | "answer";
+    listKey: "question" | "answer" | "batch";
+    itemId?: string;
     image: PendingImage;
   } | null>(null);
+
+  // Hàng chờ chấm hàng loạt (dùng chung đề / biểu điểm / lệnh AI ở trên).
+  const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchLabel, setBatchLabel] = useState("");
+  const batchStopRef = useRef(false);
 
   // Lệnh mẫu tự cập nhật theo môn / lớp chừng nào cô chưa sửa tay.
   useEffect(() => {
@@ -804,6 +825,111 @@ export function App() {
     } finally {
       setGrading(false);
     }
+  }
+
+  // ------------------------- Chấm hàng loạt -------------------------
+
+  function updateBatchItem(id: string, patch: Partial<BatchItem>) {
+    setBatchItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, ...patch } : it)),
+    );
+  }
+
+  async function gradeBatchItem(item: BatchItem, label: string): Promise<void> {
+    if (item.images.length === 0) {
+      updateBatchItem(item.id, {
+        status: "error",
+        errorMsg: "Chưa có ảnh bài làm.",
+      });
+      return;
+    }
+    updateBatchItem(item.id, {
+      status: "grading",
+      errorMsg: undefined,
+      batchLabel: label,
+    });
+    const startedAt = Date.now();
+    try {
+      const result = await gradeSubmission({
+        studentName: item.name.trim() || undefined,
+        subject,
+        level,
+        prompt: prompt.trim(),
+        questionText: questionText.trim() || undefined,
+        rubric: rubric.trim() || undefined,
+        questionImages: questionImages.map((i) => ({
+          dataBase64: i.dataBase64,
+          mimeType: i.mimeType,
+        })),
+        images: item.images.map((i) => ({
+          dataBase64: i.dataBase64,
+          mimeType: i.mimeType,
+        })),
+      });
+      const entry: HistoryEntry = {
+        id: newId(),
+        createdAt: new Date().toISOString(),
+        studentName: item.name.trim(),
+        subject,
+        level,
+        questionText: questionText.trim(),
+        rubric: rubric.trim(),
+        gradingSeconds: Math.round((Date.now() - startedAt) / 100) / 10,
+        result,
+        batchLabel: label,
+      };
+      setHistory((prev) => {
+        const next = [entry, ...prev];
+        saveHistory(next);
+        return next;
+      });
+      void cloudSaveEntry(entry);
+      updateBatchItem(item.id, {
+        status: "done",
+        entryId: entry.id,
+        scoreText: `${fmtScore(result.totalScore)}/${fmtScore(result.maxScore)}`,
+        errorMsg: undefined,
+      });
+    } catch (e) {
+      updateBatchItem(item.id, {
+        status: "error",
+        errorMsg:
+          e instanceof Error ? e.message : "Chưa chấm được bài này.",
+      });
+    }
+  }
+
+  async function runBatch() {
+    if (batchRunning) return;
+    if (prompt.trim().length < 10) {
+      setError(
+        "Ô lệnh AI đang quá ngắn — cô bấm “Dùng lệnh mẫu” để nạp lệnh mẫu rồi chấm nhé.",
+      );
+      return;
+    }
+    const label = `Đợt ${fmtDateOnly(new Date().toISOString())} — ${level}`;
+    setBatchLabel(label);
+    batchStopRef.current = false;
+    setBatchRunning(true);
+    try {
+      // Chấm lần lượt từng em; lỗi ở một em chỉ ghi vào dòng của em đó.
+      for (const item of batchItems) {
+        if (batchStopRef.current) break;
+        if (item.status === "done") continue;
+        await gradeBatchItem(item, label);
+      }
+    } finally {
+      setBatchRunning(false);
+    }
+  }
+
+  async function retryBatchItem(item: BatchItem) {
+    if (batchRunning) return;
+    const label =
+      item.batchLabel ||
+      batchLabel ||
+      `Đợt ${fmtDateOnly(new Date().toISOString())} — ${level}`;
+    await gradeBatchItem(item, label);
   }
 
   function deleteEntry(id: string) {
@@ -1055,6 +1181,163 @@ export function App() {
                 nháp AI — cô kiểm tra lại trước khi ghi điểm chính thức nhé.
               </p>
             </section>
+
+            <section className="card">
+              <h2>3 · Chấm hàng loạt</h2>
+              <p
+                className="hint"
+                style={{ fontSize: 12.5, color: "var(--dim)", margin: "0 0 10px", lineHeight: 1.5 }}
+              >
+                Dùng chung Môn / Lớp / Đề bài / Ảnh đề / Biểu điểm / Lệnh AI ở
+                hai mục trên cho cả đợt. Thêm từng học sinh kèm ảnh bài làm
+                rồi bấm “Chấm tất cả” — app chấm lần lượt từng em, một em lỗi
+                không làm dừng cả đợt. Mỗi phiếu xong được lưu vào Lịch sử
+                kèm nhãn đợt để xuất bảng tổng kết theo đợt.
+              </p>
+              {batchItems.map((item, idx) => (
+                <div className="batch-row" key={item.id}>
+                  <div className="field">
+                    <label htmlFor={`batch-name-${item.id}`}>
+                      Học sinh {idx + 1}
+                    </label>
+                    <input
+                      id={`batch-name-${item.id}`}
+                      type="text"
+                      value={item.name}
+                      maxLength={80}
+                      placeholder="Tên học sinh"
+                      disabled={batchRunning}
+                      onChange={(e) =>
+                        updateBatchItem(item.id, { name: e.target.value })
+                      }
+                    />
+                  </div>
+                  <ImagePicker
+                    title="Ảnh bài làm"
+                    hint="bấm ✏️ Sửa để cắt vùng bài / làm rõ chữ"
+                    images={item.images}
+                    max={MAX_ANSWER_IMAGES}
+                    onAdd={(f) =>
+                      void addImages(
+                        f,
+                        item.images,
+                        (v) => updateBatchItem(item.id, { images: v }),
+                        MAX_ANSWER_IMAGES,
+                        "bài làm",
+                      )
+                    }
+                    onEdit={(img) =>
+                      setEditingImage({
+                        listKey: "batch",
+                        itemId: item.id,
+                        image: img,
+                      })
+                    }
+                    onRotate={(id, dir) =>
+                      void rotateIn(
+                        item.images,
+                        (v) => updateBatchItem(item.id, { images: v }),
+                        id,
+                        dir,
+                      )
+                    }
+                    onRemove={(id) =>
+                      updateBatchItem(item.id, {
+                        images: item.images.filter((i) => i.id !== id),
+                      })
+                    }
+                  />
+                  <div className="batch-status">
+                    {item.status === "pending" && <span>⏳ Chờ chấm</span>}
+                    {item.status === "grading" && (
+                      <span>
+                        <span className="spinner" /> Đang chấm…
+                      </span>
+                    )}
+                    {item.status === "done" && (
+                      <span>✅ Xong — {item.scoreText} điểm</span>
+                    )}
+                    {item.status === "error" && (
+                      <span className="batch-error">❌ {item.errorMsg}</span>
+                    )}
+                    <span className="batch-actions">
+                      {item.status === "error" && !batchRunning && (
+                        <button
+                          type="button"
+                          className="btn btn-small"
+                          onClick={() => void retryBatchItem(item)}
+                        >
+                          ↻ Chấm lại em này
+                        </button>
+                      )}
+                      {!batchRunning && (
+                        <button
+                          type="button"
+                          className="btn btn-small btn-danger"
+                          onClick={() =>
+                            setBatchItems((prev) =>
+                              prev.filter((it) => it.id !== item.id),
+                            )
+                          }
+                        >
+                          ✕ Bỏ em này
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              <div className="action-row">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={batchRunning}
+                  onClick={() =>
+                    setBatchItems((prev) => [
+                      ...prev,
+                      { id: newId(), name: "", images: [], status: "pending" },
+                    ])
+                  }
+                >
+                  ➕ Thêm học sinh
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={batchRunning || batchItems.length === 0}
+                  onClick={() => void runBatch()}
+                >
+                  {batchRunning ? (
+                    <>
+                      <span className="spinner" /> Đang chấm đợt… (
+                      {batchItems.filter((i) => i.status === "done").length}/
+                      {batchItems.length} em xong)
+                    </>
+                  ) : (
+                    <>✨ Chấm tất cả ({batchItems.length} em)</>
+                  )}
+                </button>
+                {batchRunning && (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      batchStopRef.current = true;
+                    }}
+                  >
+                    ⏹ Dừng
+                  </button>
+                )}
+              </div>
+              {batchLabel && (
+                <p
+                  className="hint"
+                  style={{ fontSize: 12.5, color: "var(--dim)", margin: "10px 0 0", lineHeight: 1.5 }}
+                >
+                  Nhãn đợt gần nhất: {batchLabel}
+                </p>
+              )}
+            </section>
           </div>
 
           {/* ------------------------- Cột kết quả ------------------------- */}
@@ -1197,6 +1480,7 @@ export function App() {
                         <br />
                         <span className="h-sub">
                           {h.subject} · {h.level} · {fmtDate(h.createdAt)}
+                          {h.batchLabel ? ` · 🏷️ ${h.batchLabel}` : ""}
                         </span>
                       </span>
                       <span className="h-score">
@@ -1253,9 +1537,23 @@ export function App() {
               setQuestionImages((prev) =>
                 prev.map((img) => (img.id === updated.id ? updated : img)),
               );
-            } else {
+            } else if (editingImage.listKey === "answer") {
               setImages((prev) =>
                 prev.map((img) => (img.id === updated.id ? updated : img)),
+              );
+            } else if (editingImage.itemId) {
+              const itemId = editingImage.itemId;
+              setBatchItems((prev) =>
+                prev.map((it) =>
+                  it.id === itemId
+                    ? {
+                        ...it,
+                        images: it.images.map((img) =>
+                          img.id === updated.id ? updated : img,
+                        ),
+                      }
+                    : it,
+                ),
               );
             }
             setEditingImage(null);
