@@ -316,6 +316,14 @@ details.transcript pre { white-space: pre-wrap; font: inherit; font-size: 13.5px
 .batch-error { color: var(--bad); font-weight: 500; }
 .batch-actions { display: inline-flex; gap: 8px; margin-left: auto; }
 
+/* ---- Xuất bảng tổng kết ---- */
+.summary-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 10px; font-size: 13.5px;
+}
+.history-check { display: flex; align-items: center; padding: 0 2px; }
+.history-check input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+
 .spinner {
   width: 18px; height: 18px; border-radius: 50%; flex: none;
   border: 3px solid rgba(255, 255, 255, 0.4); border-top-color: #fff;
@@ -345,13 +353,15 @@ details.transcript pre { white-space: pre-wrap; font: inherit; font-size: 13.5px
   .print-sheet { display: none; }
   .print-sheet.active,
   body[data-print="report"] .print-sheet-report,
-  body[data-print="exercise"] .print-sheet-exercise {
+  body[data-print="exercise"] .print-sheet-exercise,
+  body[data-print="summary"] .print-sheet-summary {
     display: block; color: #1f2430;
     font-family: "Poppins", "Lexend", "Segoe UI", system-ui, sans-serif;
   }
   .print-sheet.active .card,
   body[data-print="report"] .print-sheet-report .card,
-  body[data-print="exercise"] .print-sheet-exercise .card {
+  body[data-print="exercise"] .print-sheet-exercise .card,
+  body[data-print="summary"] .print-sheet-summary .card {
     border: none; box-shadow: none; border-radius: 0; padding: 0;
   }
   .print-page-break { break-before: page; page-break-before: always; }

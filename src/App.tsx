@@ -18,6 +18,7 @@ import {
   TEACHER_NAME,
   classify,
   downloadTextFile,
+  escHtml,
   exercisePrintSections,
   fmtDate,
   fmtDateOnly,
@@ -633,6 +634,138 @@ function ExerciseView({
 }
 
 // ---------------------------------------------------------------------------
+// Bảng tổng kết cả lớp / theo đợt: gom nhiều phiếu đã chọn trong Lịch sử
+// thành một bảng (STT, học sinh, lớp, điểm, lỗi chính, nhận xét ngắn) để
+// xuất CSV cho Excel hoặc in ra giấy.
+// ---------------------------------------------------------------------------
+
+function sortedForSummary(entries: HistoryEntry[]): HistoryEntry[] {
+  return [...entries].sort((a, b) =>
+    (a.studentName || "￿").localeCompare(b.studentName || "￿", "vi"),
+  );
+}
+
+function mainErrorsText(entry: HistoryEntry): string {
+  return entry.result.errors
+    .map((e) => e.description)
+    .filter(Boolean)
+    .join("; ");
+}
+
+function SummaryView({ entries }: { entries: HistoryEntry[] }) {
+  const rows = sortedForSummary(entries);
+  const labels = Array.from(
+    new Set(entries.map((e) => e.batchLabel).filter(Boolean)),
+  );
+  return (
+    <article className="card report">
+      <div className="report-banner">
+        <div className="report-head">
+          <span>
+            {entries[0]?.subject ?? ""} · {entries[0]?.level ?? ""}
+          </span>
+          <span className="teacher-pill">
+            Giáo viên: <b>{TEACHER_NAME}</b>
+          </span>
+        </div>
+        <h2 className="report-title">BẢNG TỔNG KẾT KẾT QUẢ CHẤM BÀI</h2>
+        <p className="report-student">
+          {labels.length === 1 && (
+            <>
+              Đợt: <b>{labels[0]}</b> ·{" "}
+            </>
+          )}
+          Số phiếu: <b>{entries.length}</b> · Ngày xuất:{" "}
+          {fmtDateOnly(new Date().toISOString())}
+        </p>
+      </div>
+      <div className="report-body">
+        <div className="table-wrap">
+          <table className="detail">
+            <thead>
+              <tr>
+                <th className="idx-col">STT</th>
+                <th>Học sinh</th>
+                <th>Lớp</th>
+                <th className="pts">Tổng điểm</th>
+                <th className="pts">Điểm tối đa</th>
+                <th>Lỗi chính</th>
+                <th>Nhận xét ngắn</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((h, i) => (
+                <tr key={h.id}>
+                  <td className="idx-col">{i + 1}</td>
+                  <td>
+                    <b>{h.studentName || "Học sinh (chưa ghi tên)"}</b>
+                  </td>
+                  <td>{h.level}</td>
+                  <td className="pts">{fmtScore(h.result.totalScore)}</td>
+                  <td className="pts">{fmtScore(h.result.maxScore)}</td>
+                  <td>{mainErrorsText(h) || "—"}</td>
+                  <td>{h.result.summary}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function summaryCsv(entries: HistoryEntry[]): string {
+  const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [
+    "STT,Học sinh,Lớp,Tổng điểm,Điểm tối đa,Lỗi chính,Nhận xét ngắn",
+  ];
+  sortedForSummary(entries).forEach((h, i) => {
+    lines.push(
+      [
+        String(i + 1),
+        h.studentName || "Học sinh (chưa ghi tên)",
+        h.level,
+        fmtScore(h.result.totalScore),
+        fmtScore(h.result.maxScore),
+        mainErrorsText(h),
+        h.result.summary,
+      ]
+        .map(esc)
+        .join(","),
+    );
+  });
+  // BOM ở đầu file để Excel đọc đúng tiếng Việt.
+  return "\uFEFF" + lines.join("\r\n");
+}
+
+function summaryHtml(entries: HistoryEntry[]): string {
+  const rows = sortedForSummary(entries)
+    .map(
+      (h, i) =>
+        `<tr><td>${i + 1}</td><td><b>${escHtml(h.studentName || "Học sinh (chưa ghi tên)")}</b></td><td>${escHtml(h.level)}</td><td>${fmtScore(h.result.totalScore)}</td><td>${fmtScore(h.result.maxScore)}</td><td>${escHtml(mainErrorsText(h) || "—")}</td><td>${escHtml(h.result.summary)}</td></tr>`,
+    )
+    .join("");
+  return `<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Bảng tổng kết kết quả chấm bài</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #1f2430; margin: 24px; }
+  h1 { font-size: 20px; text-align: center; margin: 0 0 6px; }
+  p.meta { text-align: center; color: #555; margin: 0 0 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { border: 1px solid #d8c3cf; padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: #9d174d; color: #fff; }
+  td.pts, th.pts { text-align: center; white-space: nowrap; }
+</style></head><body>
+<h1>BẢNG TỔNG KẾT KẾT QUẢ CHẤM BÀI</h1>
+<p class="meta">Giáo viên: ${TEACHER_NAME} · Số phiếu: ${entries.length} · Ngày xuất: ${fmtDateOnly(new Date().toISOString())}</p>
+<table><thead><tr><th>STT</th><th>Học sinh</th><th>Lớp</th><th class="pts">Tổng điểm</th><th class="pts">Điểm tối đa</th><th>Lỗi chính</th><th>Nhận xét ngắn</th></tr></thead>
+<tbody>${rows}</tbody></table>
+</body></html>`;
+}
+
+// ---------------------------------------------------------------------------
 // App chính
 // ---------------------------------------------------------------------------
 
@@ -681,8 +814,12 @@ export function App() {
   const [current, setCurrent] = useState<HistoryEntry | null>(null);
   const [showExercise, setShowExercise] = useState(false);
   const [includeAnswers, setIncludeAnswers] = useState(false);
-  const [printTarget, setPrintTarget] = useState<"report" | "exercise" | null>(
-    null,
+  const [printTarget, setPrintTarget] = useState<
+    "report" | "exercise" | "summary" | null
+  >(null);
+  // Phiếu được tick chọn trong Lịch sử để xuất bảng tổng kết cả lớp / theo đợt.
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
+    new Set(),
   );
   const [exportingPdf, setExportingPdf] = useState<"report" | "exercise" | null>(
     null,
@@ -938,7 +1075,50 @@ export function App() {
     setHistory(next);
     saveHistory(next);
     void cloudDeleteEntry(id);
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const copy = new Set(prev);
+      copy.delete(id);
+      return copy;
+    });
     if (current?.id === id) setCurrent(null);
+  }
+
+  // ------------------- Chọn phiếu xuất bảng tổng kết -------------------
+
+  const selectedEntries = history.filter((h) => selectedIds.has(h.id));
+  const batchLabels = Array.from(
+    new Set(
+      history
+        .map((h) => h.batchLabel)
+        .filter((x): x is string => typeof x === "string" && x.length > 0),
+    ),
+  );
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function selectBatch(label: string) {
+    setSelectedIds(
+      new Set(
+        history.filter((h) => h.batchLabel === label).map((h) => h.id),
+      ),
+    );
+  }
+
+  function exportSummaryCsv() {
+    if (selectedEntries.length === 0) return;
+    downloadTextFile(
+      `Bang tong ket - ${fmtDateOnly(new Date().toISOString())}.csv`,
+      summaryCsv(selectedEntries),
+      "text/csv;charset=utf-8",
+    );
   }
 
   async function downloadPdf(target: "report" | "exercise") {
@@ -981,8 +1161,23 @@ export function App() {
     }
   }
 
-  function printWith(target: "report" | "exercise") {
+  function printWith(target: "report" | "exercise" | "summary") {
     setExportError(null);
+    if (target === "summary") {
+      if (selectedEntries.length === 0) return;
+      if (isInIframe()) {
+        // Trong khung nhúng không gọi được hộp in: tải bản HTML của bảng.
+        downloadTextFile(
+          `Bang tong ket - ${fmtDateOnly(new Date().toISOString())}.html`,
+          summaryHtml(selectedEntries),
+        );
+        return;
+      }
+      document.body.dataset.print = target;
+      setPrintTarget(target);
+      window.print();
+      return;
+    }
     if (isInIframe()) {
       void downloadPdf(target);
       return;
@@ -1457,6 +1652,49 @@ export function App() {
 
             <section className="card">
               <h2>🕘 Lịch sử chấm ({history.length})</h2>
+              {history.length > 0 && (
+                <div className="summary-bar">
+                  <span>
+                    Đã chọn <b>{selectedIds.size}</b> phiếu để xuất bảng tổng
+                    kết:
+                  </span>
+                  {batchLabels.map((label) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => selectBatch(label)}
+                    >
+                      🏷️ Chọn tất cả trong {label}
+                    </button>
+                  ))}
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={() => setSelectedIds(new Set())}
+                      >
+                        Bỏ chọn
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small btn-accent"
+                        onClick={exportSummaryCsv}
+                      >
+                        ⬇️ Xuất CSV (Excel)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small btn-accent"
+                        onClick={() => printWith("summary")}
+                      >
+                        🖨️ In bảng tổng kết
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {history.length === 0 ? (
                 <p style={{ fontSize: 13.5, color: "var(--dim)", margin: 0 }}>
                   Chưa có phiếu chấm nào. Lịch sử được đồng bộ lên mây —
@@ -1465,6 +1703,17 @@ export function App() {
               ) : (
                 history.map((h) => (
                   <div key={h.id} style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
+                    <label
+                      className="history-check"
+                      title="Chọn phiếu này để xuất bảng tổng kết"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(h.id)}
+                        onChange={() => toggleSelect(h.id)}
+                        aria-label="Chọn phiếu này để xuất bảng tổng kết"
+                      />
+                    </label>
                     <button
                       type="button"
                       className={`history-item${current?.id === h.id ? " active" : ""}`}
@@ -1524,6 +1773,15 @@ export function App() {
           </div>
         </>
       )}
+
+      {/* Vùng in bảng tổng kết: hiện khi bấm "In bảng tổng kết". */}
+      <div
+        className={`print-sheet print-sheet-summary${printTarget === "summary" ? " active" : ""}`}
+      >
+        {selectedEntries.length > 0 && (
+          <SummaryView entries={selectedEntries} />
+        )}
+      </div>
 
       {editingImage && (
         <ImageEditorModal
