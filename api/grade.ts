@@ -353,6 +353,12 @@ function quotaError(e: unknown): Error {
   );
 }
 
+function overloadError(e: unknown): Error {
+  return new Error(
+    `Máy chủ Gemini hiện đang quá tải tạm thời (503) ở mọi model dự phòng. Cô đợi vài phút rồi bấm chấm lại nhé. Chi tiết lỗi từ Gemini: ${shortDetail(e)}`,
+  );
+}
+
 function genericError(e: unknown): Error {
   return new Error(
     `Chưa chấm được bài này. Chi tiết lỗi từ Gemini: ${shortDetail(e)}`,
@@ -460,7 +466,9 @@ export async function gradeOnServer(
         lastError = eX;
       }
     }
-    if (isQuotaError(readErrorMessage(lastError))) throw quotaError(lastError);
+    const lastMsg = readErrorMessage(lastError);
+    if (isQuotaError(lastMsg)) throw quotaError(lastError);
+    if (/503|UNAVAILABLE|overloaded/i.test(lastMsg)) throw overloadError(lastError);
     throw genericError(lastError);
   };
 
@@ -515,14 +523,13 @@ export async function gradeOnServer(
               shortDetail(e3),
             );
             if (isAuthError(msg3)) throw authError(e3);
-            if (isQuotaError(msg3)) {
+            if (isQuotaError(msg3) || isRetryableError(msg3)) {
+              // Hết hạn mức HOẶC quá tải 503 ở cả hai model chính: vẫn còn
+              // các model phụ chưa thử — chuyển sang đó trước khi báo lỗi.
               text = await tryExtraModels(e3);
             } else {
-              const isOverloaded = /503|UNAVAILABLE|overloaded/i.test(msg3);
               throw new Error(
-                isOverloaded
-                  ? `Máy chủ Gemini hiện đang quá tải tạm thời (503). Cô đợi vài giây rồi bấm chấm lại nhé. (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`
-                  : `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
+                `Chưa chấm được bài này. Chi tiết lỗi từ Gemini (${GEMINI_MODEL}: ${shortDetail(e)} | ${GEMINI_FALLBACK_MODEL}: ${shortDetail(e3)})`,
               );
             }
           }
